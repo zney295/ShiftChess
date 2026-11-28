@@ -1,4 +1,5 @@
 import { icons, modeBanners, pieceSvg } from "./icons";
+import { renderShiftCodexShell } from "./shift-pages";
 import { renderShowcaseBoards } from "./showcase";
 
 const turnRing = '<svg class="turn-ring" viewBox="0 0 60 60" aria-hidden="true"><circle cx="30" cy="30" r="27"/><circle class="turn-sweep" cx="30" cy="30" r="27" pathLength="100"/></svg>';
@@ -14,6 +15,35 @@ export const template = `
   <div id="board-toast" class="board-toast" role="status">
     <div><strong id="board-toast-title"></strong><p id="board-toast-text"></p></div>
   </div>
+  <section id="prologue-overlay" class="prologue-overlay" role="dialog" aria-modal="true" aria-labelledby="prologue-text" hidden>
+    <button id="prologue-skip" class="prologue-skip" type="button" data-copy="prologueSkip"></button>
+    <div class="prologue-stage">
+      <figure class="prologue-media">
+        <img id="prologue-art" class="prologue-art" alt="ShiftChess Valcourt story">
+        <span id="prologue-location" class="prologue-location"></span>
+      </figure>
+      <div class="prologue-content">
+        <div class="prologue-chapter">
+          <span class="prologue-rule-line" aria-hidden="true"></span>
+          <span id="prologue-numeral" class="prologue-numeral">I</span>
+          <span class="prologue-rule-line" aria-hidden="true"></span>
+        </div>
+        <h2 id="prologue-title" class="prologue-title"></h2>
+        <p id="prologue-text" class="prologue-text" aria-live="polite"></p>
+        <div id="prologue-body" class="prologue-body"></div>
+        <blockquote id="prologue-note" class="prologue-note"></blockquote>
+        <div id="prologue-dots" class="prologue-dots" aria-hidden="true">
+          <i></i><i></i><i></i><i></i>
+        </div>
+        <div class="prologue-actions">
+          <button id="prologue-prev" class="secondary-button" type="button" data-copy="prologuePrev"></button>
+          <button id="prologue-watch-video" class="ghost-button" type="button" data-copy="codexWatchVideo"></button>
+          <button id="prologue-launch" class="secondary-button" type="button"></button>
+          <button id="prologue-action" class="prologue-action primary" type="button" data-copy="prologueContinue"></button>
+        </div>
+      </div>
+    </div>
+  </section>
   <section id="start-screen" class="menu-screen" aria-labelledby="start-title">
     <div class="start-shell">
       <div class="start-panel">
@@ -22,28 +52,31 @@ export const template = `
             <div class="start-title-row">
               ${icons.brandMark}
               <div class="start-title-copy">
-                <h1 id="start-title"><span class="brand-shift">Shift</span><span class="brand-chess">Chess</span></h1>
-                <div class="start-sub-row">
-                  <p class="muted" data-copy="subtitle"></p>
-                  <span class="brand-cycle-pill" data-copy="showcaseCycle"></span>
+                <div class="start-title-top">
+                  <h1 id="start-title"><span class="brand-shift">Shift</span><span class="brand-chess">Chess</span></h1>
+                  <div class="start-top-links">
+                    <button id="start-lore" class="lore-link" type="button">${icons.storyBook}<span data-copy="loreLink"></span></button>
+                    <button id="open-codex" class="lore-link codex-pill-link" type="button">${icons.playArrow}<span data-copy="codexLink"></span></button>
+                  </div>
                 </div>
+                <p class="muted start-subtitle" data-copy="subtitle"></p>
               </div>
             </div>
           </header>
 
           <div id="shift-showcase" class="start-shift-showcase" data-showcase="swap">
             <div class="showcase-header">
-              <span class="showcase-badge">
-                <span id="showcase-index" class="showcase-index">01</span>
-                <span data-copy="showcaseTitle"></span>
-              </span>
-              <span id="showcase-tag" class="showcase-tag" data-copy="showcaseTagSwap"></span>
+              <div class="showcase-heading-group">
+                <span id="showcase-index" class="showcase-index" hidden>01</span>
+                <strong class="showcase-title" data-copy="showcaseTitle"></strong>
+                <span id="showcase-tag" class="showcase-tag" data-copy="showcaseTagSwap"></span>
+              </div>
               <div class="showcase-nav">
                 <button id="showcase-prev" class="showcase-arrow" type="button" data-label="showcasePrev" aria-label="Previous">‹</button>
                 <button id="showcase-next" class="showcase-arrow" type="button" data-label="showcaseNext" aria-label="Next">›</button>
               </div>
             </div>
-            <div class="showcase-stage" aria-hidden="true">
+            <div class="showcase-stage">
               ${renderShowcaseBoards()}
             </div>
             <p id="showcase-caption" class="showcase-caption" data-copy="showcaseCaptionSwap"></p>
@@ -75,6 +108,9 @@ export const template = `
       </div>
     </div>
   </section>
+  <section id="codex-screen" class="menu-screen codex-screen" aria-labelledby="codex-title" hidden>
+    ${renderShiftCodexShell()}
+  </section>
   <section id="mode-screen" class="menu-screen" aria-labelledby="mode-title" hidden>
     <div class="mode-shell">
       <div class="mode-header">
@@ -85,8 +121,15 @@ export const template = `
           </button>
           <h1 id="mode-title" data-copy="chooseMode"></h1>
         </div>
+        <div class="mode-rule-bar" role="tablist" data-label="shiftRuleLabel" aria-label="SHIFT">
+          <span class="mode-rule-caption" data-copy="shiftRuleLabel"></span>
+          <button type="button" class="mode-rule-chip" data-effect-choice="auto" aria-selected="true" data-copy="ruleAuto"></button>
+          <button type="button" class="mode-rule-chip" data-effect-choice="swap" aria-selected="false" data-copy="swap"></button>
+          <button type="button" class="mode-rule-chip" data-effect-choice="slide" aria-selected="false" data-copy="slide"></button>
+          <button type="button" class="mode-rule-chip" data-effect-choice="double" aria-selected="false" data-copy="double"></button>
+        </div>
         <div class="mode-profile-pill">
-          <span id="mode-profile-name"></span>
+          <strong id="mode-profile-name"></strong>
           <span class="mode-profile-sep" aria-hidden="true">·</span>
           <span class="mode-profile-elo"><span data-copy="eloLabel"></span> <strong id="mode-profile-elo">1200</strong></span>
           <span class="mode-profile-scope" data-copy="localProfileLabel"></span>
@@ -234,7 +277,7 @@ export const template = `
       </div>
       <section class="hud-panel event shift-widget" data-label="event">
         <div class="shift-bar-main">
-          <button id="shift-info" type="button" data-label="sharedShift" aria-haspopup="dialog" aria-controls="shift-rules-dialog"><span class="shift-symbol" aria-hidden="true">${icons.swapArrows}</span><span id="shift-heading"></span><span class="info-symbol" aria-hidden="true">?</span></button>
+          <button id="shift-info" type="button" data-label="sharedShift" aria-haspopup="dialog" aria-controls="shift-rules-dialog"><span class="shift-gear-wrap" aria-hidden="true">${icons.escapementGear}</span><span class="shift-symbol" aria-hidden="true">${icons.swapArrows}</span><span id="shift-heading"></span><span class="info-symbol" aria-hidden="true">?</span></button>
           <div id="shift-pips" class="shift-pips" role="progressbar" aria-label="SHIFT" aria-valuemin="0" aria-valuemax="10" aria-valuenow="0"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
           <span id="shift-countdown" class="shift-countdown"></span>
         </div>
@@ -246,6 +289,7 @@ export const template = `
         <button id="menu" class="icon-button" type="button" data-open="menu-dialog" data-tooltip="menu" aria-haspopup="dialog" aria-controls="menu-dialog">${icons.menu}</button>
       </nav>
     </div>
+    <div id="fx-callout" class="fx-callout" aria-hidden="true" hidden></div>
     <div id="shift-splash" class="shift-splash" aria-hidden="true" hidden>
       <strong id="shift-splash-title"></strong>
       <span id="shift-splash-text"></span>
@@ -265,7 +309,11 @@ export const template = `
   </section>
   <dialog id="briefing" class="game-dialog briefing-modal" aria-labelledby="briefing-title">
     <div class="briefing-header">
-      <h2 id="briefing-title" class="briefing-title"></h2>
+      <div class="briefing-title-wrap">
+        <h2 id="briefing-title" class="briefing-title"></h2>
+        <span id="briefing-lore-tag" class="briefing-lore-tag"></span>
+      </div>
+      <p id="briefing-lore" class="briefing-lore"></p>
       <div class="briefing-badges">
         <span id="briefing-badge-map" class="briefing-badge badge-map"></span>
         <span id="briefing-badge-timing" class="briefing-badge badge-timing"></span>
@@ -336,6 +384,9 @@ export const template = `
         </div>
       </div>
     </div>
+    <div class="help-codex-bar">
+      <button id="help-open-codex" class="primary" type="button">${icons.playArrow}<span data-copy="codexLink"></span></button>
+    </div>
     <h3 class="shortcuts-heading" data-copy="shortcutsTitle"></h3>
     <dl class="shortcuts"><dt><kbd>Esc</kbd></dt><dd data-copy="menu"></dd><dt><kbd>F</kbd></dt><dd data-copy="fullscreen"></dd><dt><kbd>M</kbd></dt><dd data-copy="soundOn"></dd><dt><kbd>G</kbd></dt><dd data-copy="coordinates"></dd><dt><kbd>H</kbd></dt><dd data-copy="recent"></dd></dl>
   </dialog>
@@ -386,9 +437,9 @@ export const template = `
         <div class="slider-row">
           <div class="slider-header">
             <label for="ambient-volume" data-copy="ambientVolume"></label>
-            <span class="slider-value" id="ambient-volume-value">20%</span>
+            <span class="slider-value" id="ambient-volume-value">42%</span>
           </div>
-          <input id="ambient-volume" type="range" min="0" max="100" value="20">
+          <input id="ambient-volume" type="range" min="0" max="100" value="42">
         </div>
         <label class="toggle-row"><span data-copy="lobbySound"></span><input id="lobby-sound" type="checkbox"></label>
       </div>
@@ -409,9 +460,13 @@ export const template = `
   </dialog>
   <dialog id="shift-rules-dialog" class="game-dialog briefing-modal" aria-labelledby="shift-rules-title">
     <div class="dialog-head">
-      <h2 id="shift-rules-title" class="briefing-title"></h2>
+      <div class="briefing-title-wrap">
+        <h2 id="shift-rules-title" class="briefing-title"></h2>
+        <span id="shift-rules-lore-tag" class="briefing-lore-tag"></span>
+      </div>
       <button data-close data-label="close" type="button" class="close-button">×</button>
     </div>
+    <p id="shift-rules-lore" class="briefing-lore"></p>
     <div class="briefing-badges">
       <span id="shift-rules-badge-map" class="briefing-badge badge-map"></span>
       <span id="shift-rules-badge-timing" class="briefing-badge badge-timing"></span>
@@ -429,6 +484,7 @@ export const template = `
   <dialog id="result-dialog" class="game-dialog" aria-labelledby="result-title">
     <h2 id="result-title"></h2>
     <p id="result-detail" class="muted"></p>
+    <p id="result-lore" class="result-lore"></p>
     <div id="result-rating" class="result-rating" hidden>
       <div class="result-rating-head">
         <span id="result-rating-label" data-copy="ratingChangeLabel"></span>

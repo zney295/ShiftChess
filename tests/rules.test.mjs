@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Chess } from "chess.js";
-import { Match, shiftedPosition, evaluatePair } from "../src/rules.ts";
+import { Match, shiftedPosition, evaluatePair, pickMatchEffect } from "../src/rules.ts";
 
 test("periodic SHIFT announces at ply 18 and resolves at ply 20", () => {
   const match = new Match("periodic", "swap", () => 0);
@@ -182,4 +182,41 @@ test("preferences enable local board flip by default", async () => {
   const { loadPreferences } = await import("../src/preferences.ts");
   const prefs = loadPreferences();
   assert.equal(prefs.localFlip, true);
+});
+
+test("slide pair evaluation prefers tactical 1-3 square slides over cross-board back-rank teleports", () => {
+  const chess = new Chess("4k3/8/8/8/8/8/8/3RK3 w - - 0 1");
+  const tacticalSlide = evaluatePair(chess, "d1", "d4", "slide", 20);
+  const backRankTeleport = evaluatePair(chess, "d1", "a8", "slide", 20);
+  assert.ok(tacticalSlide > backRankTeleport);
+});
+
+test("simultaneous check neutralization cancels only the checking move symmetrically without White bias", () => {
+  const bChecks = new Match("periodic", "swap");
+  bChecks.chess.load("1r2k3/8/8/8/8/8/7P/K7 w - - 0 10");
+  const outB = bChecks.playSimultaneous({ from: "h2", to: "h3" }, { from: "b8", to: "b1" });
+  assert.equal(outB.neutralizedCheck, true);
+  assert.equal(bChecks.chess.get("h3")?.type, "p"); // White's safe move stands
+  assert.equal(bChecks.chess.get("b8")?.type, "r"); // Black's checking move canceled
+
+  // Mirror case: White Rook b1->b8 checks Black King on a8 while Black plays safe h7->h6
+  const wChecks = new Match("periodic", "swap");
+  wChecks.chess.load("k7/7p/8/8/8/8/8/1R2K3 w - - 0 10");
+  const outW = wChecks.playSimultaneous({ from: "b1", to: "b8" }, { from: "h7", to: "h6" });
+  assert.equal(outW.neutralizedCheck, true);
+  assert.equal(wChecks.chess.get("h6")?.type, "p"); // Black's safe move stands
+  assert.equal(wChecks.chess.get("b1")?.type, "r"); // White's checking move canceled
+});
+
+test("pickMatchEffect avoids repeat streaks, paces beginner bot matches, and honors explicit choice", () => {
+  assert.equal(pickMatchEffect({ choice: "double", previousEffect: "double" }), "double");
+  assert.equal(pickMatchEffect({ random: () => 0 }), "swap");
+  for (const prev of ["swap", "slide", "double"]) {
+    for (const r of [0, 0.33, 0.66, 0.99]) {
+      assert.notEqual(pickMatchEffect({ previousEffect: prev, random: () => r }), prev);
+    }
+  }
+  for (const r of [0, 0.49, 0.51, 0.99]) {
+    assert.notEqual(pickMatchEffect({ difficulty: "easy", random: () => r }), "double");
+  }
 });

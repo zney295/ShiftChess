@@ -12,8 +12,34 @@ export type Effect = "swap" | "slide" | "double";
 export type Pair = [Square, Square];
 export type Shift = { pairs: Pair[]; at: number; effect: Effect };
 export type MoveInput = { from: Square; to: Square; promotion?: string };
+export type EffectChoice = Effect | "auto";
 export const effects: Effect[] = ["swap", "slide", "double"];
 export const turnTimeMs = 30_000;
+
+/**
+ * Selects a match SHIFT effect using an anti-streak bag and optional difficulty pacing:
+ * - Explicit choice ("swap" | "slide" | "double") is honored directly.
+ * - Beginner bot matches ("easy") focus on single-pair mechanics ("swap", "slide")
+ *   before introducing 4-square "double" shifts.
+ * - Consecutive matches/rematches avoid repeating previousEffect back-to-back.
+ * - Deterministic when random() === 0 on first match (picks "swap").
+ */
+export function pickMatchEffect(options: {
+  choice?: EffectChoice;
+  difficulty?: "easy" | "normal" | "expert";
+  previousEffect?: Effect;
+  random?: () => number;
+} = {}): Effect {
+  const { choice = "auto", difficulty, previousEffect, random = Math.random } = options;
+  if (choice !== "auto") return choice;
+  const base: Effect[] =
+    difficulty === "easy" ? ["swap", "slide"] : [...effects];
+  const filtered = previousEffect
+    ? base.filter((item) => item !== previousEffect)
+    : base;
+  const pool = filtered.length ? filtered : base;
+  return pool[Math.floor(random() * pool.length) % pool.length];
+}
 
 export function squareColor(square: Square): 0 | 1 {
   return (((square.charCodeAt(0) - 97) + (Number(square[1]) - 1)) % 2) as 0 | 1;
@@ -151,6 +177,7 @@ export function evaluatePair(
   a: Square,
   b: Square,
   effect: Effect = "swap",
+  plies = 20,
 ): number {
   const pA = chess.get(a);
   const pB = chess.get(b);
@@ -190,6 +217,40 @@ export function evaluatePair(
     (fileA >= 2 && fileA <= 5 ? 10 : 0) + (fileB >= 2 && fileB <= 5 ? 10 : 0);
   let score = centerA + centerB + centralFilesBonus;
 
+  // Dedicated Slide evaluation: tactical 1-3 square repositioning into central/open squares,
+  // avoiding cross-board back-rank teleports.
+  if (effect === "slide" && Boolean(pA) !== Boolean(pB)) {
+    const mover = (pA ?? pB)!;
+    const fromRank = pA ? rankA : rankB;
+    const toFile = pA ? fileB : fileA;
+    const toRank = pA ? rankB : rankA;
+    const chebyshev = Math.max(rankDist, fileDist);
+    if (chebyshev >= 1 && chebyshev <= 3) {
+      score += 115 - chebyshev * 8;
+    } else if (chebyshev === 4) {
+      score += 45;
+    } else {
+      score -= 120;
+    }
+    const orthogonal = rankDist === 0 || fileDist === 0;
+    const diagonal = rankDist === fileDist;
+    if ((mover.type === "r" || mover.type === "q") && orthogonal) score += 18;
+    if ((mover.type === "b" || mover.type === "q") && diagonal) score += 18;
+    if (mover.type === "n" && rankDist + fileDist === 3 && rankDist >= 1 && fileDist >= 1) {
+      score += 16;
+    }
+    if (toFile >= 2 && toFile <= 5 && toRank >= 3 && toRank <= 6) score += 22;
+    const invadesBackRank =
+      mover.color === "w"
+        ? toRank >= 7 && fromRank <= 4
+        : toRank <= 2 && fromRank >= 5;
+    if (invadesBackRank) score -= 95;
+    if (plies <= 22 && mover.type === "q") score -= 45;
+    if (mover.type === "n" || mover.type === "b") score += 10;
+    if (materialDiff >= 2 && weakerSide && mover.color === weakerSide) score += 40;
+    return score;
+  }
+
   const isOppositeColor = Boolean(pA && pB && pA.color !== pB.color);
   const isSameColor = Boolean(pA && pB && pA.color === pB.color);
 
@@ -220,6 +281,11 @@ export function evaluatePair(
     } else if (fileDist >= 3 && rankDist <= 2) {
       score += 45 + fileDist * 3;
     }
+  }
+
+  // Opening Queen shield: keep early SHIFT focused on minor pieces & rooks rather than early Queen chaos
+  if (plies <= 22 && (pA?.type === "q" || pB?.type === "q")) {
+    score -= 45;
   }
 
   // Secondary priority for minor pieces (Knight, Bishop) & Square Morph opportunities
@@ -267,10 +333,19 @@ export function shiftZonePreview(match: Match): ShiftZonePreview | null {
   if (at < 30 && match.log.some((entry) => entry === "SHIFT")) return null;
   const candidates = pairsFor(match.chess, match.effect);
   if (!candidates.length) return null;
-  const scored = candidates
+  const safeCandidates = candidates.filter(
+    (pair) =>
+      shiftedPositionDetails(match.chess, {
+        at,
+        pairs: [pair],
+        effect: match.effect,
+      }) !== null,
+  );
+  const activePool = safeCandidates.length ? safeCandidates : candidates;
+  const scored = activePool
     .map((pair) => ({
       pair,
-      score: evaluatePair(match.chess, pair[0], pair[1], match.effect),
+      score: evaluatePair(match.chess, pair[0], pair[1], match.effect, at),
       key: pair[0] + pair[1],
     }))
     .sort((a, b) =>
@@ -518,6 +593,22 @@ export class Match {
     }
   }
 
+  private lastScheduledKeys(): Set<string> {
+    let lastPairs: Pair[] | undefined;
+    for (const raw of this.positions.keys()) {
+      try {
+        const parsed = JSON.parse(raw) as [string, number, Pair[]];
+        if (parsed[2]?.length) lastPairs = parsed[2];
+      } catch {}
+    }
+    const keys = new Set<string>();
+    for (const [a, b] of lastPairs ?? []) {
+      keys.add(`${a}:${b}`);
+      keys.add(`${b}:${a}`);
+    }
+    return keys;
+  }
+
   private schedule(): Shift | null {
     const at = this.plies + 2;
     const due = this.mode === "periodic" ? at % 20 === 0 : at === 24;
@@ -527,11 +618,15 @@ export class Match {
     const candidates = pairsFor(this.chess, this.effect);
     if (!candidates.length) return null;
 
-    const scored = candidates.map((pair) => ({
-      pair,
-      score: evaluatePair(this.chess, pair[0], pair[1], this.effect),
-      key: pair[0] + pair[1],
-    }));
+    const recentKeys = this.lastScheduledKeys();
+    const scored = candidates.map((pair) => {
+      const repeatPenalty = recentKeys.has(`${pair[0]}:${pair[1]}`) ? 65 : 0;
+      return {
+        pair,
+        score: evaluatePair(this.chess, pair[0], pair[1], this.effect, at) - repeatPenalty,
+        key: pair[0] + pair[1],
+      };
+    });
     scored.sort((a, b) =>
       b.score !== a.score ? b.score - a.score : a.key.localeCompare(b.key),
     );
@@ -549,9 +644,28 @@ export class Match {
     const pairs: Pair[] = [first];
 
     if (this.effect === "double") {
-      const disjoint = pool.filter(({ pair }) =>
-        pair.every((square) => !first.includes(square)),
-      );
+      const firstPieceA = this.chess.get(first[0]);
+      const firstPieceB = this.chess.get(first[1]);
+      const firstIntraColor =
+        firstPieceA && firstPieceB && firstPieceA.color === firstPieceB.color
+          ? firstPieceA.color
+          : null;
+      const disjoint = pool
+        .filter(({ pair }) => pair.every((square) => !first.includes(square)))
+        .map((entry) => {
+          let symmetryBonus = 0;
+          if (firstIntraColor) {
+            const cA = this.chess.get(entry.pair[0]);
+            const cB = this.chess.get(entry.pair[1]);
+            if (cA && cB && cA.color === cB.color && cA.color !== firstIntraColor) {
+              symmetryBonus = 35;
+            }
+          }
+          return { ...entry, total: entry.score + symmetryBonus };
+        })
+        .sort((a, b) =>
+          b.total !== a.total ? b.total - a.total : a.key.localeCompare(b.key),
+        );
       const safeDouble = disjoint.find(
         ({ pair }) =>
           shiftedPositionDetails(this.chess, {
@@ -607,19 +721,23 @@ export class Match {
     let neutralizedCheck = false;
     let outcome = buildSimultaneousFen(baseFen, moveW, moveB, clash);
 
-    // King protection & post-SHIFT check neutralization:
-    // Neither king may be left exposed or in immediate check after simultaneous resolution
+    // King protection & symmetric post-SHIFT check neutralization:
+    // Cancel only the move responsible for leaving a King exposed/checked;
+    // if both moves or mutual discovery caused check, cancel both without White/Black bias.
     if (!outcome || !outcome.kingsSafe) {
       neutralizedCheck = true;
       clash = false;
-      const fallbacks = [
-        buildSimultaneousFen(baseFen, moveW, null, false),
-        buildSimultaneousFen(baseFen, null, moveB, false),
-        buildSimultaneousFen(baseFen, null, null, false),
-      ];
+      const onlyW = buildSimultaneousFen(baseFen, moveW, null, false);
+      const onlyB = buildSimultaneousFen(baseFen, null, moveB, false);
+      const neither = buildSimultaneousFen(baseFen, null, null, false)!;
+      const wSafe = Boolean(onlyW?.kingsSafe);
+      const bSafe = Boolean(onlyB?.kingsSafe);
       outcome =
-        fallbacks.find((candidate) => candidate && candidate.kingsSafe) ??
-        fallbacks[2]!;
+        wSafe && !bSafe
+          ? onlyW!
+          : !wSafe && bSafe
+            ? onlyB!
+            : neither;
     }
 
     this.chess.load(outcome.fen);

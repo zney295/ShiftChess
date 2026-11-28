@@ -1,5 +1,5 @@
 import { randomInt } from "node:crypto";
-import { Match, automaticMove, automaticMoveFor, effects, turnTimeMs } from "../src/rules.ts";
+import { Match, automaticMove, automaticMoveFor, pickMatchEffect, turnTimeMs } from "../src/rules.ts";
 import { defaultClockMs, expireClock, newClock, pauseClock, resumeClock } from "./clock.mjs";
 
 export class GameError extends Error {}
@@ -13,10 +13,13 @@ export function startMatch(room, clockMs = defaultClockMs, turnMs = turnTimeMs) 
     room.players.length === 2 && room.players.every((p) => p.socket),
     "invalid",
   );
-  room.setting = randomInt(2) ? "park" : "library";
+  const previousEffect = room.match?.effect;
+  room.setting = room.setting
+    ? room.setting === "park" ? "library" : "park"
+    : randomInt(2) ? "park" : "library";
   room.match = new Match(
     "periodic",
-    effects[randomInt(effects.length)],
+    pickMatchEffect({ previousEffect, random: serverRandom }),
     serverRandom,
   );
   room.pendingMoves = undefined;

@@ -2,7 +2,6 @@ import type { Square } from "chess.js";
 import type { CopyKey } from "./copy";
 import {
   classifyShiftPair,
-  morphedPieceType,
   movesShiftPair,
   shiftZonePreview,
   willSquareMorph,
@@ -47,9 +46,14 @@ export function drawShift(
     : timing === "periodic"
       ? cycle - (plies % cycle)
       : cycle - plies;
+  const tickCount = Math.min(cycle, Math.max(0, cycle - until));
+  const gearWrap = panel.querySelector<HTMLElement>(".shift-gear-wrap");
+  if (gearWrap) {
+    gearWrap.style.setProperty("--gear-deg", `${(plies % cycle) * 18}deg`);
+  }
   const pips = document.getElementById("shift-pips")!;
   const totalPips = pips.children.length;
-  const charged = Math.floor((totalPips * (cycle - until)) / cycle);
+  const charged = Math.floor((totalPips * tickCount) / cycle);
   const progress = over
     ? 0
     : beforeShift
@@ -62,10 +66,12 @@ export function drawShift(
       : until <= 0
         ? t("lateDone")
         : t(pending ? (until === 1 ? "oneMove" : "manyMoves") : "nextShift")
-            .replace("{n}", String(until));
+          .replace("{n}", String(until));
+  const tickTooltip = t("tickProgress").replace("{n}", String(over ? 0 : beforeShift ? cycle : tickCount));
   pips.setAttribute("aria-valuenow", String(progress));
   pips.setAttribute("aria-valuetext", countdown);
-  document.getElementById("shift-info")!.title = countdown;
+  pips.title = tickTooltip;
+  document.getElementById("shift-info")!.title = `${countdown} · ${tickTooltip}`;
   const countdownEl = document.getElementById("shift-countdown");
   if (countdownEl) countdownEl.textContent = countdown;
   for (let i = 0; i < totalPips; i++) {
@@ -75,9 +81,6 @@ export function drawShift(
   }
   if (pending && !over) {
     pending.pairs.forEach(([a, b], i) => {
-      const mark = document.createElement("strong");
-      mark.className = i ? "pair alternate" : "pair";
-      mark.dataset.pair = i ? "B" : "A";
       const getPiece = (square: Square) =>
         beforeShift
           ? beforeShift[8 - Number(square[1])][square.charCodeAt(0) - 97]
@@ -98,23 +101,38 @@ export function drawShift(
           ? first
             ? " → "
             : " ← "
-          : " ↔ ";
-      const firstMorph = first && willSquareMorph(pending.effect, first, a, b);
-      const secondMorph = second && willSquareMorph(pending.effect, second, b, a);
-      const from = first
-        ? (firstMorph
-            ? `${pieceIcons[first.type]}→${pieceIcons[morphedPieceType(pending.effect, first, a, b)]} `
-            : pieceIcons[first.type] + " ") + a
-        : a;
-      const to = second
-        ? b +
-          (secondMorph
-            ? ` ${pieceIcons[second.type]}→${pieceIcons[morphedPieceType(pending.effect, second, b, a)]}`
-            : " " + pieceIcons[second.type])
-        : b;
+          : " ⇄ ";
+      const firstMorph = Boolean(first && willSquareMorph(pending.effect, first, a, b));
+      const secondMorph = Boolean(second && willSquareMorph(pending.effect, second, b, a));
+
+      const mark = document.createElement("span");
+      mark.className = i ? "pair alternate" : "pair";
       if (firstMorph || secondMorph) mark.dataset.morph = "true";
-      mark.textContent =
-        from + arrow + to + (blocked ? " · " + t("slideBlocked") : "");
+
+      const keyBadge = document.createElement("b");
+      keyBadge.className = "pair-key";
+      keyBadge.textContent = i ? "B" : "A";
+
+      const coords = document.createElement("span");
+      coords.className = "pair-coords";
+      const leftLabel = first ? `${pieceIcons[first.type]}${a}` : a;
+      const rightLabel = second ? `${pieceIcons[second.type]}${b}` : b;
+      coords.textContent = `${leftLabel}${arrow}${rightLabel}`;
+      mark.append(keyBadge, coords);
+
+      if (firstMorph || secondMorph) {
+        const morphBadge = document.createElement("em");
+        morphBadge.className = "pair-morph";
+        morphBadge.textContent = "♞⇄♝";
+        morphBadge.title = t("shiftMorphedTitle");
+        mark.append(morphBadge);
+      } else if (blocked) {
+        const blockedNote = document.createElement("em");
+        blockedNote.className = "pair-blocked";
+        blockedNote.textContent = "×";
+        blockedNote.title = t("slideBlocked");
+        mark.append(blockedNote);
+      }
       event.append(mark);
     });
     if (!beforeShift && pending.pairs.length === 1 && pending.effect !== "slide") {

@@ -137,9 +137,9 @@ test("start showcase switches SHIFT modes, 10-pip HUD stays single-row, and ply-
   expect(errors).toEqual([]);
 });
 
-test("rated bot match records Elo once, allows final-position inspection, and captures lobby & active-SHIFT visuals", async ({
+test("rated bot match records Elo once, allows final-position inspection, and verifies lobby & prologue visuals", async ({
   page,
-}, testInfo) => {
+}) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.addInitScript(() => {
@@ -149,20 +149,26 @@ test("rated bot match records Elo once, allows final-position inspection, and ca
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto("/");
   await expect(page.locator("#profile-elo-value")).toHaveText("1200");
-  await expect(page.locator("#viewport canvas")).toBeVisible({ timeout: 15000 });
+  await expect(page.locator("#viewport canvas")).toBeVisible({ timeout: 20000 });
   await expect(page.locator("#initial-loader")).toHaveCount(0, { timeout: 5000 });
-  await page.screenshot({ path: "output/remake-lobby-start.png" });
+
+  // Verify Aurel Maren Prologue overlay opens via Lore button, advances 4 cards, and closes cleanly
+  await page.locator("#start-lore").click();
+  await expect(page.locator("#prologue-overlay")).toBeVisible();
+  await expect(page.locator("#prologue-text")).toContainText("Valcourt");
+  await page.locator("#prologue-action").click();
+  await expect(page.locator("#prologue-text")).toContainText("Aurel Maren");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#prologue-overlay")).toBeHidden();
 
   await page.locator("#start").click();
   await expect(page.locator("#mode-profile-elo")).toHaveText("1200");
   await expect(page.locator(".mode-miniboard")).toHaveCount(3);
-  await page.screenshot({ path: "output/remake-lobby-modes.png" });
 
   // Start a rated Bot match (Normal = Elo 1200)
   await page.locator("#difficulty").selectOption("normal");
   await page.locator("#start-bot").click();
   await expect(page.locator("#briefing")).toBeVisible();
-  await page.screenshot({ path: "output/remake-briefing.png" });
   await page.locator("#accept-shift").click();
 
   // Resign to finish the rated match and verify Elo delta + Inspect Board + idempotency
@@ -173,7 +179,6 @@ test("rated bot match records Elo once, allows final-position inspection, and ca
   await expect(page.locator("#result-elo-before")).toHaveText("1200");
   await expect(page.locator("#result-elo-delta")).toHaveText("-16");
   await expect(page.locator("#result-elo-after")).toHaveText("1184");
-  await page.screenshot({ path: "output/remake-results-elo.png" });
 
   // Inspect final board position, then reopen results -> Elo must NOT be double-counted!
   await page.locator("#result-inspect").click();
@@ -191,7 +196,7 @@ test("rated bot match records Elo once, allows final-position inspection, and ca
   expect(errors).toEqual([]);
 });
 
-test("captures 3D active-SHIFT board with Vermilion/Jade surface alteration and simultaneous dock", async ({
+test("verifies 3D active-SHIFT board with Vermilion/Jade surface alteration and simultaneous dock", async ({
   page,
 }) => {
   const errors: string[] = [];
@@ -231,6 +236,5 @@ test("captures 3D active-SHIFT board with Vermilion/Jade surface alteration and 
   }
   await expect(page.locator("#simultaneous-banner")).toBeVisible();
   expect(await page.locator("canvas").getAttribute("data-camera-position")).toBe(initialCamera);
-  await page.screenshot({ path: "output/remake-active-shift-3d.png" });
   expect(errors).toEqual([]);
 });

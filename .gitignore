@@ -2,9 +2,11 @@ node_modules/
 dist/
 playwright-report/
 test-results/
+.playwright-cli/
 output/
 .vscode/
 *.log
+*.tsbuildinfo
 .env*
 data/
 *.sqlite*

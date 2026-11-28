@@ -9,6 +9,15 @@ export default defineConfig(({ mode }) => {
     : "./social-preview.jpg";
   return {
     base: "./",
+    optimizeDeps: {
+      include: [
+        "chess.js",
+        "three",
+        "three/addons/environments/RoomEnvironment.js",
+        "three/addons/utils/BufferGeometryUtils.js",
+        "three/addons/geometries/RoundedBoxGeometry.js",
+      ],
+    },
     plugins: [
       {
         name: "shiftchess-social-preview",

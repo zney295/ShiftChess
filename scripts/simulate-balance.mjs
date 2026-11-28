@@ -33,10 +33,10 @@ function pickMove(match, color, rng, noisy) {
     return automaticMoveFor(match, color, rng);
   }
   const state = match.snapshot();
-  if (color !== match.chess.turn()) {
+  if (color !== match.chess.turn() && !match.isSimultaneousTurn()) {
     state.fen = fenForColor(state.fen, color);
   }
-  return bestMove(state, "easy", 12) ?? automaticMoveFor(match, color, rng);
+  return bestMove(state, "normal", { budget: 16, color }) ?? automaticMoveFor(match, color, rng);
 }
 
 function simulateGame(effect, seed, swapStrength) {

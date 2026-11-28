@@ -52,9 +52,9 @@ export class BotPlayer {
       finish();
     };
     const state = match.snapshot();
-    if (color && color !== match.chess.turn()) {
+    if (color && color !== match.chess.turn() && !match.isSimultaneousTurn()) {
       state.fen = fenForColor(state.fen, color);
     }
-    worker.postMessage({ state, difficulty });
+    worker.postMessage({ state, difficulty, color: side });
   }
 }

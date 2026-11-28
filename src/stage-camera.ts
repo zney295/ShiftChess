@@ -18,6 +18,8 @@ type CameraLayout = {
   overhead: boolean;
   presentation: boolean;
   shakeUntil: number;
+  shakeDuration?: number;
+  shakeIntensity?: number;
   facingAngle?: number;
 };
 
@@ -79,7 +81,6 @@ export class StageCamera {
       const compact = width <= 660 || aspect <= 1;
       const view = this.camera.view;
       if (!view?.enabled || view.width !== width || view.height !== viewport) {
-        // Compose the action beside the menu or above it on narrow screens.
         this.camera.setViewOffset(width, viewport,
           compact ? 0 : -width * 0.19, compact ? viewport * 0.19 : 0, width, viewport);
       }
@@ -95,7 +96,7 @@ export class StageCamera {
         this.cameraTarget.set(0, 0.22, 0);
         this.camera.position.set(0, distance * 0.82, distance * 0.57).add(this.cameraTarget);
       }
-      this.settleCamera(ms, layout.shakeUntil);
+      this.settleCamera(ms, layout.shakeUntil, layout.shakeDuration, layout.shakeIntensity);
       return;
     }
 
@@ -109,7 +110,6 @@ export class StageCamera {
     let lowerLift = -Infinity;
     let upperLift = Infinity;
     let distance = 0;
-    // Fit the tabletop and the tallest pieces inside the available play area.
     for (const corner of framingPoints) {
       const towardCamera = corner.y * height + corner.z * facing * depth;
       const up = corner.y * depth - corner.z * facing * height;
@@ -122,13 +122,17 @@ export class StageCamera {
     const lift = (lowerLift + upperLift - distance * (top + bottom) * tangent) / 2;
     this.cameraTarget.set(-sinA * lift * height, 0.08 + lift * depth, -cosA * lift * height);
     this.camera.position.set(sinA * distance * depth, distance * height, cosA * distance * depth).add(this.cameraTarget);
-    this.settleCamera(ms, layout.shakeUntil);
+    this.settleCamera(ms, layout.shakeUntil, layout.shakeDuration, layout.shakeIntensity);
   }
 
-  private settleCamera(ms: number, shakeUntil: number) {
+  private settleCamera(ms: number, shakeUntil: number, duration = 200, intensity = 0.075) {
     if (ms < shakeUntil) {
-      const strength = (shakeUntil - ms) / 160 * 0.055;
-      this.camera.position.y += Math.sin(ms * 0.15) * strength;
+      const remaining = T.MathUtils.clamp((shakeUntil - ms) / Math.max(60, duration), 0, 1);
+      // Quadratic trauma decay feels physical and organic
+      const trauma = remaining * remaining * intensity;
+      this.camera.position.x += Math.sin(ms * 0.095) * trauma * 0.72;
+      this.camera.position.y += Math.cos(ms * 0.145) * trauma;
+      this.camera.position.z += Math.sin(ms * 0.118 + 1.2) * trauma * 0.55;
     }
     this.camera.lookAt(this.cameraTarget);
     this.camera.updateMatrixWorld();

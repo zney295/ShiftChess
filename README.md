@@ -21,7 +21,8 @@ Bản production hỗ trợ cài như ứng dụng web và chơi local hoặc v�
 - Menu → chọn chế độ → nhận map và SHIFT chung → xác nhận → chơi → kết quả/tái đấu.
 - Bot có Dễ/Thường/Khó, chạy trong Web Worker; tìm nước bằng iterative deepening và mô phỏng SHIFT đã thông báo. Đây là bot riêng cho biến thể, chưa có Elo hoặc sức cờ đã được đo.
 - Online: tạo/vào phòng mã 6 ký tự, hai bên sẵn sàng; hoặc ghép nhanh. Máy chủ kiểm tra nước đi, chọn map/SHIFT, đồng bộ trạng thái và kết quả. Tái đấu đổi màu quân.
-- Mỗi trận có **một SHIFT chung** (Đổi chỗ, Dịch quân hoặc Đổi kép), công bố cho cả hai trước nước đầu. Không có lõi riêng từng người. SHIFT định kỳ mỗi 3 vòng, đánh dấu ô trước 2 nước. Vua/Tốt không bị dời; sự kiện gây chiếu hoặc không hợp lệ sẽ được bỏ qua.
+- Mỗi trận có **một SHIFT chung**, công bố cho cả hai trước nước đầu. SHIFT định kỳ mỗi 10 lượt (20 nước), đánh dấu ô trước 2 nước. Cặp ô được chọn theo luật xác định (xuyên phe khi cân bằng, nội bộ khi một bên thua ≥ 2 điểm). Nhịp SHIFT là lượt đồng thời, hai quân va nhau thì cùng bị loại. Swap có biến dạng Mã ↔ Tượng khi đổi màu ô. Vua/Tốt không bị dời; sự kiện gây chiếu hoặc không hợp lệ sẽ được bỏ qua. Chi tiết trong [DESIGN.md](DESIGN.md).
+- Cốt truyện (Bàn Cờ Lệch Pha của thợ đồng hồ Aurel Maren) và định hướng nghệ thuật: [docs/LORE.md](docs/LORE.md).
 - Kéo-thả quân hoặc chạm quân rồi chạm ô đích. Chấm và vòng tròn phân biệt ô đi với ô ăn. Bàn giữ hướng cố định, có góc nghiêng và góc nhìn thẳng.
 - Các ô SHIFT có chung chữ A hoặc B và màu viền. Mũi tên báo hướng dịch chuyển theo vị trí hiện tại, còn bộ đếm cho biết thời điểm SHIFT.
 - Màn chơi chỉ giữ bàn cờ, lượt đi và SHIFT. Hướng dẫn, tọa độ, lịch sử, menu và cài đặt mở riêng. Có EN/VI, âm lượng hiệu ứng/môi trường, đồ họa thấp/cao và toàn màn hình.

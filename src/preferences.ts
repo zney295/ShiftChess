@@ -7,7 +7,7 @@ const defaults = {
   lobbySound: false,
   master: 80,
   effects: 75,
-  ambience: 22,
+  ambience: 42,
   quality: "high",
   speed: "normal",
   shake: true,
@@ -17,6 +17,7 @@ const defaults = {
   theme: "random",
   language: "en",
   boardView: "3d",
+  prologueSeen: false,
 } as const;
 export type Preferences = {
   muted: boolean;
@@ -33,6 +34,7 @@ export type Preferences = {
   theme: "random" | "park" | "library";
   language: Locale;
   boardView: "3d" | "3d-high" | "2d";
+  prologueSeen: boolean;
 };
 export function loadPreferences(): Preferences {
   const result: Preferences = { ...defaults };
@@ -45,7 +47,7 @@ export function loadPreferences(): Preferences {
       if (typeof saved[key] === "number" && Number.isFinite(saved[key]))
         result[key] = Math.round(Math.min(100, Math.max(0, saved[key])));
     }
-    for (const key of ["muted", "lobbySound", "shake", "hints", "autoQueen", "localFlip"] as const) {
+    for (const key of ["muted", "lobbySound", "shake", "hints", "autoQueen", "localFlip", "prologueSeen"] as const) {
       if (typeof saved[key] === "boolean") result[key] = saved[key];
     }
     if (saved.quality === "low" || saved.quality === "high") result.quality = saved.quality;
@@ -53,14 +55,14 @@ export function loadPreferences(): Preferences {
     if (["random", "park", "library"].includes(saved.theme)) result.theme = saved.theme;
     if (saved.language === "vi" || saved.language === "en") result.language = saved.language;
     if (saved.boardView === "2d" || saved.boardView === "3d-high") result.boardView = saved.boardView;
-  } catch {}
+  } catch { }
   return result;
 }
 
 export function savePreferences(preferences: Preferences) {
   try {
     localStorage.setItem(preferencesKey, JSON.stringify(preferences));
-  } catch {}
+  } catch { }
 }
 
 export function bindPreferenceControls(preferences: Preferences, audio: GameAudio, hooks: {
@@ -133,7 +135,15 @@ export function bindPreferenceControls(preferences: Preferences, audio: GameAudi
   input("lobby-sound").onchange = () => {
     preferences.lobbySound = input("lobby-sound").checked;
     savePreferences(preferences);
-    if (preferences.lobbySound) void audio.unlock().catch(() => {});
+    if (preferences.lobbySound) {
+      void audio.unlock().then(() => {
+        if (document.getElementById("app")?.dataset.screen !== "play") {
+          audio.setMusicMood("lobby");
+        }
+      }).catch(() => { });
+    } else if (document.getElementById("app")?.dataset.screen !== "play") {
+      audio.setMusicMood("off");
+    }
   };
   for (const [id, key] of [["camera-shake", "shake"], ["move-hints", "hints"], ["auto-queen", "autoQueen"], ["local-flip", "localFlip"]] as const) {
     const checkbox = input(id);

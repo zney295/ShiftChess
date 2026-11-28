@@ -4,11 +4,12 @@ import { copy, type CopyKey } from "./copy";
 import {
   automaticMove,
   automaticMoveFor,
-  effects,
   fenForColor,
   Match,
+  pickMatchEffect,
   shiftZonePreview,
   turnTimeMs,
+  type EffectChoice,
   type MatchState,
   type MoveInput,
   type Settlement,
@@ -33,6 +34,8 @@ import {
   type EloDelta,
 } from "./profile";
 import { bindDialogAccessibility, bindRovingTablist } from "./ui-primitives";
+import { renderShiftCodexPage, syncCodexTabLabels, type CodexPageId } from "./shift-pages";
+import { STORY_CHAPTERS } from "./story-data";
 import "./style.css";
 
 const host = document.querySelector<HTMLElement>("#app")!;
@@ -45,6 +48,7 @@ const picker = get<HTMLSelectElement>("piece"),
   targetPicker = get<HTMLSelectElement>("target");
 const screens = {
   start: get("start-screen"),
+  codex: get("codex-screen"),
   mode: get("mode-screen"),
   online: get("online-screen"),
   lobby: get("lobby-screen"),
@@ -91,9 +95,13 @@ let forcedResult: { winner: Color | null; reason: string } | undefined;
 let roomQueue = Promise.resolve(),
   toastTimer: number | undefined,
   splashTimer: number | undefined,
+  fxCalloutTimer: number | undefined,
   showcaseTimer: number | undefined,
+  prologueTimer: number | undefined,
+  prologueStep = 0,
   acceptSent = false,
   lastOutcomeGeneration = -1;
+let lastDoubleBeatPlies = -1;
 let showcaseMode: "swap" | "slide" | "clash" = "swap";
 let lobbyCinematic: AbortController | undefined;
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
@@ -123,8 +131,39 @@ function closePanels() {
   for (const d of host.querySelectorAll<HTMLDialogElement>("dialog[open]"))
     d.close();
 }
+let codexPage: CodexPageId = "overview";
+function pauseCodexVideo() {
+  const video = document.getElementById("codex-trailer-video") as HTMLVideoElement | null;
+  if (video && !video.paused) video.pause();
+}
+function renderCodex() {
+  const tabs = get("codex-tabs");
+  const body = get("codex-body");
+  syncCodexTabLabels(tabs, preferences.language, codexPage);
+  body.innerHTML = renderShiftCodexPage(codexPage, preferences.language);
+}
+function openCodex(page: CodexPageId = "overview") {
+  codexPage = page;
+  closePanels();
+  closePrologue(false);
+  renderCodex();
+  showScreen("codex", get("codex-back"));
+}
+function selectRuleEffect(effect: EffectChoice) {
+  selectedEffectChoice = effect;
+  for (const item of ruleChips) {
+    item.setAttribute("aria-selected", String(item.dataset.effectChoice === effect));
+  }
+}
+function launchGameWithEffect(effect: "swap" | "slide" | "double") {
+  pauseCodexVideo();
+  closePrologue(false);
+  selectRuleEffect(effect);
+  void startLocal("bot");
+}
 function showScreen(active: keyof typeof screens, focus?: HTMLElement) {
   const enteringStart = active === "start" && host.dataset.screen !== "start";
+  if (active !== "codex") pauseCodexVideo();
   if (active !== "start") {
     stopLobbyCinematic();
     clearInterval(showcaseTimer);
@@ -138,10 +177,12 @@ function showScreen(active: keyof typeof screens, focus?: HTMLElement) {
   if (active !== "play") {
     hideBriefing();
     hideStartSplash();
+    hideFxCallout();
     get("simultaneous-banner").hidden = true;
     button("reopen-result").hidden = true;
     clearTimeout(toastTimer);
     clearToast();
+    audio.setMusicMood(preferences.lobbySound ? "lobby" : "off");
   }
   focus?.focus({ preventScroll: true });
   if (enteringStart) {
@@ -179,17 +220,55 @@ function toast(key: CopyKey) {
   clearTimeout(toastTimer);
   toastTimer = window.setTimeout(clearToast, 4200);
 }
+let fxFlashTimer = 0;
+function hideFxCallout() {
+  clearTimeout(fxCalloutTimer);
+  clearTimeout(fxFlashTimer);
+  const el = get("fx-callout");
+  el.classList.remove("active");
+  el.hidden = true;
+  delete screens.play.dataset.fxFlash;
+}
+function showFxCallout(key: CopyKey, tone: "accent" | "sage" | "crimson" = "accent") {
+  if (reducedMotion.matches || host.dataset.screen !== "play") return;
+  const el = get("fx-callout");
+  el.textContent = t(key);
+  el.dataset.tone = tone;
+  el.hidden = false;
+  el.classList.remove("active");
+  void el.offsetWidth;
+  el.classList.add("active");
+  delete screens.play.dataset.fxFlash;
+  void screens.play.offsetWidth;
+  screens.play.dataset.fxFlash = tone;
+  const hud = get("turn-hud");
+  hud.classList.remove("hud-pop");
+  void hud.offsetWidth;
+  hud.classList.add("hud-pop");
+  clearTimeout(fxFlashTimer);
+  fxFlashTimer = window.setTimeout(() => {
+    delete screens.play.dataset.fxFlash;
+  }, 560);
+  clearTimeout(fxCalloutTimer);
+  fxCalloutTimer = window.setTimeout(() => {
+    el.classList.remove("active");
+    el.hidden = true;
+  }, 1180);
+}
 function hideStartSplash() {
   clearTimeout(splashTimer);
   const splash = get("shift-splash");
   splash.classList.remove("visible");
+  delete splash.dataset.variant;
   splash.hidden = true;
 }
-function showStartSplash() {
-  if (!match || reducedMotion.matches) return;
+function triggerSplash(title: string, detail: string, variant?: "clash", duration = 1700) {
+  if (reducedMotion.matches) return;
   const splash = get("shift-splash");
-  get("shift-splash-title").textContent = "SHIFT · " + t(match.effect);
-  get("shift-splash-text").textContent = t(`${match.effect}Text`);
+  get("shift-splash-title").textContent = title;
+  get("shift-splash-text").textContent = detail;
+  if (variant) splash.dataset.variant = variant;
+  else delete splash.dataset.variant;
   splash.hidden = false;
   splash.classList.remove("visible");
   void splash.offsetWidth;
@@ -199,8 +278,97 @@ function showStartSplash() {
     splash.classList.remove("visible");
     splashTimer = window.setTimeout(() => {
       splash.hidden = true;
+      delete splash.dataset.variant;
     }, 320);
-  }, 1700);
+  }, duration);
+}
+function showStartSplash() {
+  if (!match) return;
+  triggerSplash("SHIFT · " + t(match.effect), t(`${match.effect}Text`));
+}
+function showDoubleBeatSplash() {
+  triggerSplash(t("doubleBeatTitle"), t("doubleBeatDetail"), "clash", 2000);
+}
+function isPrologueOpen() {
+  return !get("prologue-overlay").hidden;
+}
+function renderPrologueCard() {
+  const overlay = get("prologue-overlay");
+  if (overlay.hidden) return;
+  const lang = preferences.language;
+  const chapter = STORY_CHAPTERS[prologueStep] ?? STORY_CHAPTERS[0];
+  const art = get<HTMLImageElement>("prologue-art");
+  art.src = chapter.image;
+  art.alt = chapter.title[lang];
+  get("prologue-location").textContent = chapter.location[lang];
+  get("prologue-numeral").textContent = chapter.numeral;
+  get("prologue-title").textContent = chapter.title[lang];
+  const text = get("prologue-text");
+  text.textContent = chapter.lead[lang];
+  const body = get("prologue-body");
+  body.replaceChildren(
+    ...chapter.paragraphs[lang].map((line) => {
+      const p = document.createElement("p");
+      p.textContent = line;
+      return p;
+    }),
+  );
+  get("prologue-note").textContent = `“${chapter.note[lang]}” — Aurel Maren`;
+  button("prologue-prev").hidden = prologueStep === 0;
+  const launchBtn = button("prologue-launch");
+  launchBtn.textContent = chapter.launchCta[lang];
+  launchBtn.dataset.launchEffect = chapter.launchEffect;
+  const action = button("prologue-action");
+  action.textContent = t(
+    prologueStep === STORY_CHAPTERS.length - 1 ? "prologueBegin" : "prologueContinue",
+  );
+  text.classList.remove("entering");
+  void text.offsetWidth;
+  text.classList.add("entering");
+  const dots = get("prologue-dots").children;
+  for (let i = 0; i < dots.length; i++) {
+    dots[i].classList.toggle("active", i === prologueStep);
+    dots[i].classList.toggle("done", i < prologueStep);
+  }
+}
+function schedulePrologueAdvance() {
+  clearTimeout(prologueTimer);
+}
+function openPrologue(fromUser = false, startStep = 0) {
+  const overlay = get("prologue-overlay");
+  prologueStep = Math.max(0, Math.min(STORY_CHAPTERS.length - 1, startStep));
+  overlay.hidden = false;
+  stopLobbyCinematic();
+  renderPrologueCard();
+  if (fromUser) void audio.unlock().then(() => audio.prologueChime()).catch(() => {});
+  button("prologue-action").focus({ preventScroll: true });
+}
+function closePrologue(restoreFocus = true) {
+  clearTimeout(prologueTimer);
+  const overlay = get("prologue-overlay");
+  if (overlay.hidden) return;
+  overlay.hidden = true;
+  if (!preferences.prologueSeen) {
+    preferences.prologueSeen = true;
+    savePreferences(preferences);
+  }
+  updateLobbyCinematic();
+  if (restoreFocus && host.dataset.screen === "start") button("start").focus({ preventScroll: true });
+}
+function advancePrologue() {
+  if (!isPrologueOpen()) return;
+  if (prologueStep < STORY_CHAPTERS.length - 1) {
+    prologueStep++;
+    renderPrologueCard();
+  } else {
+    closePrologue(false);
+    showScreen("mode", button("local-mode"));
+  }
+}
+function retreatPrologue() {
+  if (!isPrologueOpen() || prologueStep <= 0) return;
+  prologueStep--;
+  renderPrologueCard();
 }
 const SHOWCASE_ORDER: ("swap" | "slide" | "clash")[] = ["swap", "slide", "clash"];
 function setShowcaseMode(next: "swap" | "slide" | "clash") {
@@ -387,6 +555,27 @@ function draw(keepTarget = false) {
         t(watching ? "watching" : ownColor === "w" ? "yourWhite" : "yourBlack");
   drawShift(match, t, message, pending, over);
   drawSimultaneousBanner(over);
+  if (host.dataset.screen === "play") {
+    audio.setMusicMood(
+      over
+        ? "lobby"
+        : simultaneous || Boolean(pending) || Boolean(king)
+          ? "tension"
+          : "calm",
+    );
+  }
+  if (
+    simultaneous &&
+    !over &&
+    !busy &&
+    (mode === "online" ? room?.phase === "playing" : localReady) &&
+    lastDoubleBeatPlies !== plies
+  ) {
+    lastDoubleBeatPlies = plies;
+    showDoubleBeatSplash();
+  } else if (!simultaneous) {
+    lastDoubleBeatPlies = -1;
+  }
   drawPlayers(match, side, over, t);
   const previous = keepTarget ? targetPicker.value : "";
   const possible = new Set(legal.map((m) => m.from));
@@ -506,6 +695,8 @@ function drawResult() {
               : match?.isEnded()
                 ? t("drawReason")
                 : t("finished");
+  const epilogues: readonly CopyKey[] = ["epilogue1", "epilogue2", "epilogue3"];
+  get("result-lore").textContent = t(epilogues[(generation + (match?.plies ?? 0)) % epilogues.length]);
   const ratingBox = get("result-rating");
   const unratedBox = get("result-unrated");
   if (elo?.rated) {
@@ -546,10 +737,15 @@ function showResult() {
 }
 function drawBriefing() {
   if (!match) return;
-  const map = t(visualTheme());
+  const theme = visualTheme();
+  const map = t(theme);
   const timing = t(match.mode);
+  const flavor = t(theme === "library" ? "libraryFlavor" : "parkFlavor");
+  const loreKey = `${match.effect}Lore` as CopyKey;
   for (const panel of ["briefing", "shift-rules"]) {
     get(`${panel}-title`).textContent = "SHIFT · " + t(match.effect);
+    get(`${panel}-lore-tag`).textContent = t(loreKey);
+    get(`${panel}-lore`).textContent = flavor;
     get(`${panel}-map`).textContent = map + " · " + timing;
     get(`${panel}-badge-map`).textContent = map;
     get(`${panel}-badge-timing`).textContent = timing;
@@ -608,6 +804,8 @@ function translate() {
   }
   drawBriefing();
   updateBriefingStatus();
+  renderPrologueCard();
+  if (host.dataset.screen === "codex") renderCodex();
   drawLobby();
   draw(true);
   if (ended() && dialog("result-dialog").open) drawResult();
@@ -652,10 +850,16 @@ function dismissInitialLoader() {
   const loader = document.getElementById("initial-loader");
   if (!loader || loader.classList.contains("loaded")) return;
   setInitialLoader(100);
-  setTimeout(() => {
-    loader.classList.add("loaded");
-    setTimeout(() => loader.remove(), 600);
-  }, 180);
+  loader.classList.add("loaded");
+  setTimeout(() => loader.remove(), 450);
+  if (
+    host.dataset.screen === "start" &&
+    !preferences.prologueSeen &&
+    !navigator.webdriver &&
+    !match
+  ) {
+    openPrologue(false);
+  }
 }
 
 function renderLobbyBoard(scene: Stage) {
@@ -696,7 +900,7 @@ function stopLobbyCinematic() {
 
 function updateLobbyCinematic() {
   if (!stage || host.dataset.screen !== "start" || reducedMotion.matches ||
-      document.hidden || document.querySelector("dialog[open]")) {
+      document.hidden || document.querySelector("dialog[open]") || isPrologueOpen()) {
     stopLobbyCinematic();
     return;
   }
@@ -776,10 +980,15 @@ async function startLocal(next: "local" | "bot") {
     ? (Math.random() < 0.5 ? "w" : "b")
     : color === "b" ? "b" : "w";
   if (next === "bot") bot.warm();
+  const previousEffect = match?.effect;
   setting = Math.random() < 0.5 ? "park" : "library";
   match = new Match(
     "periodic",
-    effects[Math.floor(Math.random() * effects.length)],
+    pickMatchEffect({
+      choice: selectedEffectChoice,
+      difficulty: next === "bot" ? difficulty : undefined,
+      previousEffect,
+    }),
   );
   selected = undefined;
   message = undefined;
@@ -827,6 +1036,7 @@ async function animateShiftAndMorph(
   const shift = settlement.applied ? settlement.due : null;
   if (shift) {
     if (match) drawShift(match, t, message, shift, false, beforeShift);
+    showFxCallout("fxShiftGo", "sage");
     audio.shiftExecute(preferences.speed === "fast" ? 0.58 : 1);
     if (stage === scene) await scene?.shift(shift, pair => audio.shiftLand(pair));
     if (generation !== activeGeneration) return;
@@ -834,6 +1044,7 @@ async function animateShiftAndMorph(
     if (settlement.morphedSquares?.length) {
       audio.morph();
       toast("shiftMorphed");
+      showFxCallout("fxMorph", "accent");
       if (stage === scene) await scene?.morphAt(settlement.morphedSquares);
       if (generation !== activeGeneration) return;
     }
@@ -841,7 +1052,10 @@ async function animateShiftAndMorph(
   } else if (settlement.due) {
     message = "shiftSkipped";
   }
-  if (settlement.announced) audio.shiftWarning();
+  if (settlement.announced) {
+    audio.shiftWarning();
+    showFxCallout("fxShiftLock", "accent");
+  }
 }
 async function animateMove(
   move: Move,
@@ -851,13 +1065,17 @@ async function animateMove(
 ) {
   const scene = stage;
   const activeGeneration = generation;
-  const impact = () => audio.move(Boolean(move.captured), move.piece);
+  const impact = () => {
+    audio.move(Boolean(move.captured), move.piece);
+    if (move.captured) showFxCallout("fxCapture", "accent");
+  };
   if (scene) await scene.move(move, impact);
   else impact();
   if (generation !== activeGeneration) return;
   if (stage === scene) scene?.sync(beforeShift);
   lastMove = move;
   if (move.promotion) {
+    audio.promote();
     if (scene && stage === scene) await scene.promote(move.to);
     if (generation !== activeGeneration) return;
   }
@@ -877,8 +1095,14 @@ async function animateSimultaneous(
   const scene = stage;
   const activeGeneration = generation;
   const onImpact = () => {
-    if (clash) audio.clash();
-    else audio.move(Boolean(whiteMove.captured || blackMove.captured), whiteMove.piece);
+    if (clash) {
+      audio.clash();
+      showFxCallout("fxClash", "crimson");
+    } else {
+      const captured = Boolean(whiteMove.captured || blackMove.captured);
+      audio.move(captured, whiteMove.piece);
+      if (captured) showFxCallout("fxCapture", "accent");
+    }
   };
   if (scene) {
     await scene.moveSimultaneous(
@@ -961,7 +1185,10 @@ async function executeSimultaneous(white: MoveInput, black: MoveInput) {
     playOutcome();
     showResult();
   } else {
-    if (current.chess.isCheck()) audio.check();
+    if (current.chess.isCheck()) {
+      audio.check();
+      showFxCallout("fxCheck", "crimson");
+    }
     startLocalClock();
     playBotReply();
   }
@@ -1007,7 +1234,10 @@ async function makeMove(from: Square, to: Square, promotion?: string) {
     playOutcome();
     showResult();
   } else {
-    if (current.chess.isCheck()) audio.check();
+    if (current.chess.isCheck()) {
+      audio.check();
+      showFxCallout("fxCheck", "crimson");
+    }
     startLocalClock();
     if (!current.isSimultaneousTurn()) playBotReply();
   }
@@ -1099,7 +1329,7 @@ async function choose(square: Square, keepSelected = false) {
       ) {
         onlineSimultaneousLocked = true;
         selected = undefined;
-        audio.select();
+        audio.lockMove();
         draw();
       } else toast("pausedOnline");
       return;
@@ -1109,7 +1339,7 @@ async function choose(square: Square, keepSelected = false) {
         localPendingWhite = moveChoice;
         localHandoffWaiting = true;
         selected = undefined;
-        audio.select();
+        audio.lockMove();
         draw();
         return;
       }
@@ -1344,7 +1574,10 @@ async function receiveRoom(packet: RoomPacket, receivedAt: number) {
   if (next.phase === "ended") {
     playOutcome();
     showResult();
-  } else if ((packet.move || packet.simultaneous) && match.chess.isCheck()) audio.check();
+  } else if ((packet.move || packet.simultaneous) && match.chess.isCheck()) {
+    audio.check();
+    showFxCallout("fxCheck", "crimson");
+  }
 }
 let playerId: string | undefined;
 function bindNetwork(connection: Connection) {
@@ -1431,6 +1664,63 @@ function connectOnline(type: "quick" | "create" | "join" | "watch") {
 }
 
 button("start").onclick = () => showScreen("mode", button("local-mode"));
+button("start-lore").onclick = () => openPrologue(true, 0);
+button("open-codex").onclick = () => openCodex("overview");
+button("help-open-codex").onclick = () => openCodex("overview");
+button("codex-back").onclick = () => showScreen("start", button("start"));
+button("codex-open-story").onclick = () => openPrologue(true, 0);
+button("codex-play-now").onclick = () => showScreen("mode", button("local-mode"));
+const codexTabs = [...host.querySelectorAll<HTMLButtonElement>("[data-codex-tab]")];
+bindRovingTablist(codexTabs, (tab) => {
+  const next = tab.dataset.codexTab as CodexPageId;
+  pauseCodexVideo();
+  codexPage = next;
+  renderCodex();
+});
+get("codex-body").addEventListener("click", (event) => {
+  const target = event.target as HTMLElement;
+  const seekBtn = target.closest<HTMLElement>("[data-trailer-seek]");
+  if (seekBtn) {
+    const video = document.getElementById("codex-trailer-video") as HTMLVideoElement | null;
+    if (video) {
+      video.currentTime = Number(seekBtn.dataset.trailerSeek) || 0;
+      void video.play().catch(() => {});
+    }
+    return;
+  }
+  const launchBtn = target.closest<HTMLElement>("[data-codex-launch]");
+  if (launchBtn) {
+    const effect = launchBtn.dataset.codexLaunch as "swap" | "slide" | "double";
+    launchGameWithEffect(effect);
+    return;
+  }
+  const readBtn = target.closest<HTMLElement>("[data-codex-chapter-read]");
+  if (readBtn) {
+    openPrologue(true, Number(readBtn.dataset.codexChapterRead) || 0);
+    return;
+  }
+  if (target.closest("[data-codex-goto-mode]")) {
+    showScreen("mode", button("local-mode"));
+  }
+});
+get("shift-showcase").addEventListener("click", (event) => {
+  const scene = (event.target as HTMLElement).closest<HTMLElement>("[data-showcase-open]");
+  if (!scene) return;
+  openCodex((scene.dataset.showcaseOpen as CodexPageId) || "swap");
+});
+button("prologue-skip").onclick = () => closePrologue(true);
+button("prologue-prev").onclick = retreatPrologue;
+button("prologue-watch-video").onclick = () => openCodex("overview");
+button("prologue-launch").onclick = () => {
+  const effect = (button("prologue-launch").dataset.launchEffect || "swap") as "swap" | "slide" | "double";
+  launchGameWithEffect(effect);
+};
+button("prologue-action").onclick = advancePrologue;
+get("prologue-overlay").addEventListener("click", (event) => {
+  if ((event.target as HTMLElement).closest(".prologue-stage")) return;
+  if ((event.target as HTMLElement).closest("#prologue-skip")) return;
+  advancePrologue();
+});
 button("mode-back").onclick = () => showScreen("start", button("start"));
 button("local-mode").onclick = () => void startLocal("local");
 button("online-mode").onclick = () => showScreen("online", get("player-name"));
@@ -1482,6 +1772,14 @@ input("player-name").addEventListener("change", () => {
   profile.name = next;
   saveProfile(profile);
   drawProfile();
+});
+let selectedEffectChoice: EffectChoice = "auto";
+const ruleChips = [...host.querySelectorAll<HTMLButtonElement>("[data-effect-choice]")];
+bindRovingTablist(ruleChips, (chip) => {
+  selectedEffectChoice = (chip.dataset.effectChoice as EffectChoice) || "auto";
+  for (const item of ruleChips) {
+    item.setAttribute("aria-selected", String(item === chip));
+  }
 });
 const showcaseTabs = [...host.querySelectorAll<HTMLButtonElement>("[data-showcase-tab]")];
 bindRovingTablist(showcaseTabs, (tab) => {
@@ -1645,6 +1943,16 @@ document.addEventListener("keydown", (event) => {
   )
     return;
   const key = event.key.toLowerCase();
+  if (isPrologueOpen()) {
+    if (key === "escape") {
+      event.preventDefault();
+      closePrologue();
+    } else if (key === "enter" || key === " ") {
+      event.preventDefault();
+      advancePrologue();
+    }
+    return;
+  }
   const panel = document.querySelector("dialog[open]");
   if (panel?.id === "preferences-dialog" && key === "m") {
     event.preventDefault();
