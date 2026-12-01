@@ -167,6 +167,7 @@ export function createGameServer({
       rematch: p.rematch,
     })),
     setting: room.setting,
+    matchId: room.matchId,
     state: room.match?.snapshot(),
     simultaneous: room.match?.isSimultaneousTurn()
       ? {

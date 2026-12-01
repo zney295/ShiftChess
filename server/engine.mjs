@@ -1,4 +1,4 @@
-import { randomInt } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import { Match, automaticMove, automaticMoveFor, pickMatchEffect, turnTimeMs } from "../src/rules.ts";
 import { defaultClockMs, expireClock, newClock, pauseClock, resumeClock } from "./clock.mjs";
 
@@ -22,6 +22,7 @@ export function startMatch(room, clockMs = defaultClockMs, turnMs = turnTimeMs) 
     pickMatchEffect({ previousEffect, random: serverRandom }),
     serverRandom,
   );
+  room.matchId = randomUUID();
   room.pendingMoves = undefined;
   room.phase = "briefing";
   room.result = undefined;

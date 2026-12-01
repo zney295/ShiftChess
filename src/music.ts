@@ -1,254 +1,192 @@
 export type MusicMood = "off" | "lobby" | "calm" | "tension";
-
-type ChordBar = {
-  bass: number;
-  fifth: number;
-  pad: readonly number[];
-  arp: readonly number[];
-};
-
-const CALM_BARS: readonly ChordBar[] = [
-  { bass: 73.42, fifth: 110.0, pad: [293.66, 349.23, 440.0, 523.25], arp: [293.66, 349.23, 440.0, 523.25, 659.25, 523.25, 440.0, 349.23] },
-  { bass: 58.27, fifth: 87.31, pad: [233.08, 293.66, 349.23, 440.0], arp: [233.08, 293.66, 349.23, 440.0, 523.25, 440.0, 349.23, 293.66] },
-  { bass: 87.31, fifth: 130.81, pad: [261.63, 349.23, 440.0, 523.25], arp: [261.63, 329.63, 392.0, 523.25, 587.33, 523.25, 392.0, 329.63] },
-  { bass: 55.0, fifth: 82.41, pad: [220.0, 293.66, 329.63, 392.0], arp: [220.0, 293.66, 329.63, 392.0, 440.0, 392.0, 329.63, 277.18] },
-];
-
-const TENSION_BARS: readonly ChordBar[] = [
-  { bass: 73.42, fifth: 110.0, pad: [293.66, 329.63, 349.23, 440.0], arp: [293.66, 349.23, 440.0, 659.25, 587.33, 440.0, 349.23, 329.63] },
-  { bass: 98.0, fifth: 146.83, pad: [293.66, 349.23, 392.0, 440.0], arp: [196.0, 293.66, 349.23, 440.0, 587.33, 440.0, 349.23, 293.66] },
-  { bass: 58.27, fifth: 116.54, pad: [233.08, 293.66, 329.63, 440.0], arp: [233.08, 329.63, 349.23, 440.0, 523.25, 440.0, 329.63, 293.66] },
-  { bass: 55.0, fifth: 110.0, pad: [220.0, 277.18, 329.63, 466.16], arp: [220.0, 277.18, 329.63, 392.0, 466.16, 392.0, 329.63, 277.18] },
-];
-
-const MELODY_STEPS: readonly (number | null)[] = [
-  null, 4, null, 2, 3, null, 1, null,
-  0, null, 2, null, null, 4, 3, null,
-];
-
 type ActiveMood = Exclude<MusicMood, "off">;
+type Instrument = "marimba" | "pizzicato" | "woodwind" | "brass" | "bass" | "kick" | "brush" | "tick";
+type Note = readonly [step: number, pitch: number];
 
-function addMarimba(
-  left: Float32Array,
-  right: Float32Array,
-  rate: number,
-  startSec: number,
-  freq: number,
-  duration: number,
-  amp: number,
-  pan: number,
-) {
-  const start = Math.floor(startSec * rate);
-  const total = left.length;
-  const count = Math.floor(duration * rate);
-  const lGain = amp * Math.cos(((pan + 1) * Math.PI) / 4);
-  const rGain = amp * Math.sin(((pan + 1) * Math.PI) / 4);
-  const w1 = (2 * Math.PI * freq) / rate;
-  const w4 = w1 * 3.98;
-  for (let i = 0; i < count; i++) {
-    const t = i / rate;
-    const env = Math.min(1, i / (rate * 0.005)) * Math.exp(-7.2 * t);
-    const chime = 0.24 * Math.exp(-32 * t) * Math.sin(w4 * i);
-    const sample = (Math.sin(w1 * i) * env + chime * amp);
-    const idx = (start + i) % total;
-    left[idx] += sample * lGain;
-    right[idx] += sample * rGain;
-  }
-}
+const TAU = Math.PI * 2;
+const frequency = (note: number) => 440 * 2 ** ((note - 69) / 12);
+const beat = 60 / 108;
+const harmony = [
+  [43, 55, 59, 64], [40, 55, 59, 62], [48, 55, 59, 64], [50, 54, 57, 62],
+  [47, 54, 57, 62], [40, 55, 59, 64], [45, 55, 60, 64], [50, 54, 60, 62],
+] as const;
 
-function addPizzBass(
-  left: Float32Array,
-  right: Float32Array,
-  rate: number,
-  startSec: number,
-  freq: number,
-  duration: number,
-  amp: number,
-) {
-  const start = Math.floor(startSec * rate);
-  const total = left.length;
-  const count = Math.floor(duration * rate);
-  const w1 = (2 * Math.PI * freq) / rate;
-  const w2 = w1 * 2;
-  for (let i = 0; i < count; i++) {
-    const t = i / rate;
-    const attack = Math.min(1, i / (rate * 0.008));
-    const body = Math.sin(w1 * i) * Math.exp(-4.6 * t);
-    const pluck = 0.34 * Math.sin(w2 * i) * Math.exp(-14 * t);
-    const sample = (body + pluck) * attack * amp;
-    const idx = (start + i) % total;
-    left[idx] += sample;
-    right[idx] += sample;
-  }
-}
+const lobbyHooks: Note[][] = [
+  [[0, 67], [3, 69], [6, 71], [10, 76], [13, 74]],
+  [[2, 71], [5, 67], [10, 64], [14, 67]],
+  [[0, 72], [3, 74], [6, 76], [10, 79], [13, 76]],
+  [[2, 74], [5, 69], [8, 66], [14, 69]],
+  [[0, 71], [3, 74], [6, 78], [12, 76]],
+  [[2, 76], [5, 74], [8, 71], [11, 67]],
+  [[0, 69], [3, 72], [6, 76], [10, 79], [13, 76]],
+  [[0, 74], [4, 72], [9, 69], [14, 66]],
+];
+const calmHooks: Note[][] = [
+  [[2, 67], [6, 71], [11, 76]], [[4, 71], [10, 67]],
+  [[2, 72], [6, 76], [11, 79]], [[4, 74], [11, 69]],
+  [[2, 71], [8, 74]], [[6, 76], [10, 71], [14, 67]],
+  [[2, 69], [6, 72], [12, 76]], [[3, 74], [9, 69], [13, 66]],
+];
 
-function addFeltChord(
-  left: Float32Array,
-  right: Float32Array,
-  rate: number,
-  startSec: number,
-  freqs: readonly number[],
-  duration: number,
-  amp: number,
-) {
-  const start = Math.floor(startSec * rate);
-  const total = left.length;
-  const count = Math.floor(duration * rate);
-  const omegas = freqs.map((f) => (2 * Math.PI * f) / rate);
-  for (let i = 0; i < count; i++) {
-    const phase = i / count;
-    const env = Math.sin(Math.PI * phase) ** 1.35 * amp;
-    let l = 0;
-    let r = 0;
-    for (let n = 0; n < omegas.length; n++) {
-      const s = Math.sin(omegas[n] * i) + 0.14 * Math.sin(omegas[n] * 2 * i);
-      l += s * (n % 2 === 0 ? 1.05 : 0.78);
-      r += s * (n % 2 === 0 ? 0.78 : 1.05);
-    }
-    const idx = (start + i) % total;
-    left[idx] += l * env;
-    right[idx] += r * env;
-  }
-}
-
-function addWoodTick(
-  left: Float32Array,
-  right: Float32Array,
-  rate: number,
-  startSec: number,
-  freq: number,
-  amp: number,
-) {
-  const start = Math.floor(startSec * rate);
-  const total = left.length;
-  const count = Math.floor(0.028 * rate);
-  for (let i = 0; i < count; i++) {
-    const t = i / rate;
-    const env = Math.min(1, i / (rate * 0.0015)) * Math.exp(-115 * t);
-    const s = Math.sin(2 * Math.PI * (freq - 900 * t) * t) * env * amp;
-    const idx = (start + i) % total;
-    left[idx] += s * 0.92;
-    right[idx] += s * 1.08;
-  }
-}
-
-function synthesizeMoodBuffer(context: AudioContext, mood: ActiveMood): AudioBuffer {
-  const bpm = mood === "tension" ? 112 : mood === "lobby" ? 96 : 100;
-  const stepSec = 60 / bpm / 2; // 8th note
-  const totalSteps = 32; // 4 full bars, seamless wrap-around
-  const duration = totalSteps * stepSec;
-  const rate = context.sampleRate;
-  const length = Math.floor(duration * rate);
+function synthesizeMoodBuffer(context: AudioContext, mood: ActiveMood) {
+  const bars = 16;
+  const rate = 22050;
+  const length = Math.round(beat * bars * 4 * rate);
+  const leftReflection = Math.round(rate * 0.057);
+  const rightReflection = Math.round(rate * 0.074);
   const buffer = context.createBuffer(2, length, rate);
-  const left = buffer.getChannelData(0);
-  const right = buffer.getChannelData(1);
-  const bars = mood === "tension" ? TENSION_BARS : CALM_BARS;
+  const left = buffer.getChannelData(0), right = buffer.getChannelData(1);
+  let seed = 125251;
+  const noise = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 2147483648 - 1;
+  };
 
-  for (let step = 0; step < totalSteps; step++) {
-    const time = step * stepSec;
-    const bar = bars[Math.floor(step / 8) % 4];
-    const stepInBar = step % 8;
-
-    if (stepInBar === 0) {
-      addFeltChord(left, right, rate, time, bar.pad, stepSec * 8.1, mood === "lobby" ? 0.026 : 0.03);
-    }
-
-    if (mood !== "lobby") {
-      if (stepInBar === 0) addPizzBass(left, right, rate, time, bar.bass, 0.52, 0.095);
-      else if (stepInBar === 4) addPizzBass(left, right, rate, time, bar.fifth, 0.42, 0.075);
-      else if (mood === "tension" && (stepInBar === 3 || stepInBar === 6)) {
-        addPizzBass(left, right, rate, time, bar.bass * 2, 0.24, 0.052);
+  function play(instrument: Instrument, time: number, pitch: number, duration: number, gain: number, pan = 0, room = false) {
+    const f = frequency(pitch);
+    const phase = TAU * f / rate;
+    const start = Math.round(time * rate);
+    const samples = Math.round(duration * rate);
+    const attack = instrument === "woodwind" || instrument === "brass" ? 0.032 : 0.006;
+    const stereoL = Math.sqrt((1 - pan) * 0.5), stereoR = Math.sqrt((1 + pan) * 0.5);
+    let filter = 0;
+    for (let i = 0; i < samples; i++) {
+      const t = i / rate, p = i * phase;
+      const release = Math.min(1, (duration - t) / Math.min(0.046, duration * 0.22));
+      let wave = 0;
+      switch (instrument) {
+        case "marimba":
+          wave = Math.sin(p) * Math.exp(-8.4 * t)
+            + 0.24 * Math.sin(p * 3.97) * Math.exp(-41 * t) + 0.065 * Math.sin(p * 9.01) * Math.exp(-111 * t);
+          break;
+        case "pizzicato":
+          wave = (Math.sin(p) + 0.41 * Math.sin(p * 2) + 0.143 * Math.sin(p * 5)) * Math.exp(-14 * t);
+          break;
+        case "woodwind": {
+          const bend = p + 0.19 * Math.sin(TAU * 5.4 * t);
+          wave = 0.79 * Math.sin(bend) + 0.19 * Math.sin(bend * 3) + 0.024 * noise();
+          break;
+        }
+        case "brass": {
+          const bend = p - 0.54 * Math.exp(-42 * t);
+          wave = Math.sin(bend) + 0.58 * Math.sin(bend * 2) + 0.34 * Math.sin(bend * 3)
+            + 0.13 * Math.sin(bend * 5) * Math.exp(-4 * t);
+          wave *= 0.73 * (0.68 + 0.32 * Math.sin(Math.PI * t / duration));
+          break;
+        }
+        case "bass":
+          wave = (Math.sin(p) + 0.35 * Math.sin(p * 2) + 0.112 * Math.sin(p * 4)) * Math.exp(-8.8 * t);
+          break;
+        case "kick":
+          wave = Math.sin(TAU * (52 * t + 1.8 * (1 - Math.exp(-t * 53)))) * Math.exp(-23 * t);
+          break;
+        case "brush":
+          filter += (noise() - filter) * 0.29;
+          wave = (filter * 1.6 + 0.23 * Math.sin(p)) * Math.exp(-30 * t);
+          break;
+        case "tick":
+          wave = (Math.sin(p * 2.13) + 0.34 * Math.sin(p * 4.61)) * Math.exp(-112 * t);
+          break;
       }
-    } else if (stepInBar === 0) {
-      addPizzBass(left, right, rate, time, bar.bass * 2, 0.55, 0.058);
-    }
-
-    const playArp =
-      mood === "tension"
-        ? true
-        : mood === "calm"
-          ? stepInBar !== 3 && stepInBar !== 7
-          : stepInBar % 2 === 0 || stepInBar === 5;
-    if (playArp) {
-      const accent = stepInBar === 0 || stepInBar === 4 ? 1.15 : 0.85;
-      const pan = ((stepInBar % 4) - 1.5) * 0.25;
-      addMarimba(left, right, rate, time, bar.arp[stepInBar], 0.38, 0.05 * accent, pan);
-    }
-
-    const deg = MELODY_STEPS[step % 16];
-    if (deg !== null && (step >= 16 || mood === "lobby")) {
-      const upper = bar.arp[deg % bar.arp.length] * 2;
-      if (upper <= 1568) {
-        addMarimba(left, right, rate, time + 0.005, upper, 0.44, mood === "tension" ? 0.03 : 0.025, (step % 2 ? 1 : -1) * 0.32);
+      const sample = wave * gain * Math.min(1, t / attack) * release;
+      const index = (start + i) % length;
+      left[index] += sample * stereoL;
+      right[index] += sample * stereoR;
+      if (room) {
+        left[(index + leftReflection) % length] += sample * stereoR * 0.14;
+        right[(index + rightReflection) % length] += sample * stereoL * 0.10;
       }
-    }
-
-    if (mood === "tension") {
-      const strong = stepInBar % 2 === 0;
-      addWoodTick(left, right, rate, time, strong ? 2150 : 2950, strong ? 0.028 : 0.015);
     }
   }
 
+  for (let bar = 0; bar < bars; bar++) {
+    const phrase = bar % harmony.length;
+    const reprise = bar >= harmony.length;
+    const [root, ...chord] = harmony[phrase];
+    const at = (step: number) => (bar * 4 + (step + (step % 2 ? 0.14 : 0)) / 4) * beat;
+    const drumSteps = mood === "calm" ? [0] : mood === "lobby" ? [0, 7, 10] : [0, 6, 8, 14];
+    for (const step of drumSteps) play("kick", at(step), 31, 0.15, mood === "calm" ? 0.025 : 0.067);
+    if (mood !== "calm" || bar % 2 === 1) {
+      for (const step of [4, 12]) play("brush", at(step), 54, 0.106, mood === "calm" ? 0.027 : 0.058, 0.18);
+    }
+    const bassSteps = mood === "lobby" ? [0, 6, 8, 13] : mood === "calm" ? [0, 9] : [0, 3, 6, 8, 11, 14];
+    bassSteps.forEach((step, index) => {
+      const pitch = root + [0, 7, 12, 0, 12, 7][index];
+      play(mood === "calm" ? "pizzicato" : "bass", at(step), pitch, beat * (step % 4 ? 0.42 : 0.82), 0.15);
+    });
+    if (mood === "lobby") {
+      for (const [step, pitch] of lobbyHooks[phrase]) {
+        const reed = reprise && step === lobbyHooks[phrase].at(-1)?.[0];
+        play(reed ? "woodwind" : "marimba", at(step), pitch, 0.31, 0.147, reed ? 0.31 : -0.26, true);
+      }
+      for (const step of bar % 2 ? [5, 12] : [7, 14]) {
+        chord.forEach((pitch, voice) => play(reprise ? "brass" : "pizzicato", at(step),
+          pitch, 0.18, 0.051, (voice - 1) * 0.34, true));
+      }
+    } else if (mood === "calm") {
+      for (const [step, pitch] of calmHooks[phrase]) {
+        play(reprise ? "woodwind" : "marimba", at(step), pitch, beat * 0.66, 0.099, -0.23, true);
+      }
+      for (const step of bar % 2 ? [1, 7, 14] : [4, 9, 14]) {
+        play("pizzicato", at(step), chord[(step + bar) % 3], 0.29, 0.066, 0.31, true);
+      }
+    } else {
+      for (let step = 0; step < 16; step += 2) {
+        const pitch = chord[(step / 2 + phrase) % chord.length];
+        play("pizzicato", at(step), pitch, 0.18, 0.100, step % 4 ? 0.31 : -0.27);
+        play("tick", at(step + 1), step % 4 ? 70 : 77, 0.049, 0.036, step % 4 ? -0.43 : 0.43);
+      }
+      for (const [step, pitch] of calmHooks[phrase]) {
+        play(reprise ? "brass" : "marimba", at(step), pitch, 0.20, 0.12, -0.19, true);
+      }
+    }
+  }
   return buffer;
 }
 
-/**
- * Zero-overhead Web Audio adaptive music director using pre-rendered stereo stem loops
- * and smooth GainNode crossfades (zero main-thread timers or runtime GC churn).
- */
+/** The stems loop on the audio clock. Gain ramps crossfade when the state changes. */
 export class MusicDirector {
   private mood: MusicMood = "off";
   private context?: AudioContext;
   private bus?: GainNode;
-  private buffers = new Map<ActiveMood, AudioBuffer>();
-  private stems = new Map<ActiveMood, { source: AudioBufferSourceNode; gain: GainNode }>();
+  private startedAt?: number;
+  private readonly buffers = new Map<ActiveMood, AudioBuffer>();
+  private readonly stems = new Map<ActiveMood, { source: AudioBufferSourceNode; gain: GainNode }>();
 
   attach(context: AudioContext, destination: GainNode) {
     if (this.context === context && this.bus) return;
+    this.stop();
+    this.buffers.clear();
+    this.bus?.disconnect();
     this.context = context;
     this.bus = context.createGain();
-    this.bus.gain.value = 0.85;
+    this.bus.gain.value = 0.94;
     this.bus.connect(destination);
   }
 
   setMood(next: MusicMood) {
+    if (!this.context || !this.bus || this.context.state !== "running" || this.mood === next) return;
     this.mood = next;
-    if (!this.context || !this.bus) return;
-    if (next === "off") {
-      this.fadeOutAll();
-      return;
-    }
-    if (this.context.state !== "running") return;
-    this.ensureStem(next);
+    if (next !== "off") this.ensureStem(next);
     const now = this.context.currentTime;
     for (const [key, stem] of this.stems) {
-      const target = key === next ? (next === "lobby" ? 0.72 : next === "tension" ? 0.95 : 0.84) : 0;
-      stem.gain.gain.cancelScheduledValues(now);
-      stem.gain.gain.setTargetAtTime(target, now, 0.28);
+      const target = key === next ? { lobby: 0.95, calm: 1.15, tension: 0.91 }[key] : 0;
+      const gain = stem.gain.gain;
+      if (typeof gain.cancelAndHoldAtTime === "function") gain.cancelAndHoldAtTime(now);
+      else gain.cancelScheduledValues(now);
+      gain.setTargetAtTime(target, now, 0.16);
     }
   }
 
   stop() {
     this.mood = "off";
-    const now = this.context?.currentTime ?? 0;
+    this.startedAt = undefined;
     for (const stem of this.stems.values()) {
-      try {
-        stem.gain.gain.cancelScheduledValues(now);
-        stem.source.stop();
-        stem.source.disconnect();
-        stem.gain.disconnect();
-      } catch {}
+      stem.source.stop();
+      stem.source.disconnect();
+      stem.gain.disconnect();
     }
     this.stems.clear();
-  }
-
-  private fadeOutAll() {
-    if (!this.context) return;
-    const now = this.context.currentTime;
-    for (const stem of this.stems.values()) {
-      stem.gain.gain.cancelScheduledValues(now);
-      stem.gain.gain.setTargetAtTime(0, now, 0.2);
-    }
   }
 
   private ensureStem(mood: ActiveMood) {
@@ -262,9 +200,12 @@ export class MusicDirector {
     const gain = this.context.createGain();
     source.buffer = buffer;
     source.loop = true;
-    gain.gain.setValueAtTime(0, this.context.currentTime);
+    gain.gain.value = 0;
     source.connect(gain).connect(this.bus);
-    source.start(0, (this.context.currentTime % buffer.duration));
+    // All arrangements use the same bar length and harmony, including late-created stems.
+    const now = this.context.currentTime;
+    this.startedAt ??= now;
+    source.start(now, (now - this.startedAt) % buffer.duration);
     this.stems.set(mood, { source, gain });
   }
 }

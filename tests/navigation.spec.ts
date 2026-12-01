@@ -17,7 +17,11 @@ test("menus isolate input, shortcuts work, and leaving requires confirmation", a
     "Each turn lasts 30 seconds.",
   );
   await page.locator("#accept-shift").click();
+  const playFullscreen = page.locator("#play-fullscreen");
+  await expect(playFullscreen).toHaveAccessibleName("Exit fullscreen");
   await page.screenshot({ path: testInfo.outputPath("play-mobile.png") });
+  await playFullscreen.click();
+  await expect(playFullscreen).toHaveAccessibleName("Fullscreen");
   await expect(page.locator("#moves-dialog")).not.toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.locator("#menu-dialog")).toBeVisible();
@@ -38,6 +42,9 @@ test("menus isolate input, shortcuts work, and leaving requires confirmation", a
   await page.locator("#board-theme").selectOption("library");
   await expect(page.locator("#preferences-dialog [data-close]")).toBeInViewport();
   await page.locator("#preferences-dialog [data-close]").click();
+  await expect(page.locator("#menu-dialog")).toBeVisible();
+  await expect(page.locator("#settings")).toBeFocused();
+  await page.keyboard.press("Escape");
   await expect(page.locator("#turn")).toHaveText("White to move");
   await page.keyboard.press("h");
   await expect(page.locator("#history-dialog")).toBeVisible();
@@ -81,6 +88,7 @@ test("menus isolate input, shortcuts work, and leaving requires confirmation", a
 });
 
 test("the lobby cinematic loops and releases the board for settings and a match", async ({ page }) => {
+  await page.setViewportSize({ width: 1120, height: 720 });
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto("/");
   const scene = page.locator("#viewport canvas[data-cinematic]");
@@ -88,7 +96,11 @@ test("the lobby cinematic loops and releases the board for settings and a match"
   await expect(page.locator("#start")).toBeVisible();
   const openingTarget = await scene.getAttribute("data-camera-target");
   await expect(scene).not.toHaveAttribute("data-camera-target", openingTarget!);
-  await expect(scene).toHaveAttribute("data-camera-target", openingTarget!, { timeout: 22000 });
+  await expect(scene).toHaveAttribute("data-camera-target", openingTarget!, { timeout: 28000 });
+  await page.getByRole("button", { name: "Pause board preview" }).click();
+  await expect(scene).toHaveCount(0);
+  await page.getByRole("button", { name: "Play board preview" }).click();
+  await expect(scene).toBeVisible();
   await page.locator("#start-settings").click();
   await page.locator('[data-settings="audio"]').click();
   await expect(page.locator("#lobby-sound")).not.toBeChecked();
@@ -101,4 +113,61 @@ test("the lobby cinematic loops and releases the board for settings and a match"
   await page.locator("#local-mode").click();
   await expect(page.locator("#turn")).toHaveText("White to move");
   await expect(page.locator("#viewport canvas")).toHaveAttribute("data-presenting", "false");
+});
+
+test("a standard gamepad navigates nested dialogs and plays a board move", async ({ page }) => {
+  await page.addInitScript(() => {
+    const buttons = Array.from({ length: 16 }, () => ({ pressed: false }));
+    Object.defineProperty(navigator, "getGamepads", {
+      value: () => [{ connected: true, mapping: "standard", axes: [0, 0], buttons }],
+    });
+  });
+  const press = (index: number) => page.evaluate(async (index) => {
+    const button = navigator.getGamepads()[0]!.buttons[index] as { pressed: boolean };
+    const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    button.pressed = true;
+    await frame();
+    button.pressed = false;
+    await frame();
+  }, index);
+  await page.goto("/");
+  await expect(page.locator("#start")).toBeFocused();
+  await press(0);
+  await expect(page.locator("#local-mode")).toBeFocused();
+  await press(0);
+  await expect(page.locator("#accept-shift")).toBeFocused();
+  await press(0);
+  await expect(page.locator("#turn")).toHaveText("White to move");
+  await press(1);
+  await expect(page.locator("#menu-dialog")).toBeVisible();
+  await press(13);
+  await expect(page.locator("#settings")).toBeFocused();
+  await press(0);
+  await expect(page.locator("#preferences-dialog")).toBeVisible();
+  await press(1);
+  await expect(page.locator("#settings")).toBeFocused();
+  await press(1);
+  await expect(page.locator("#menu")).toBeFocused();
+  const focusToggle = page.locator("#board-focus");
+  await press(4);
+  await press(4);
+  await expect(focusToggle).toBeFocused();
+  const initiallyFocused = await focusToggle.getAttribute("aria-pressed");
+  await press(0);
+  await expect(focusToggle).toHaveAttribute("aria-pressed", String(initiallyFocused !== "true"));
+  await expect(focusToggle).toBeFocused();
+  await press(0);
+  await expect(focusToggle).toHaveAttribute("aria-pressed", initiallyFocused!);
+  await press(5);
+  await press(5);
+  await expect(page.locator("#menu")).toBeFocused();
+  await press(5);
+  await expect(page.locator('#board-grid [data-square="a8"]')).toBeFocused();
+  for (let rank = 8; rank > 2; rank--) await press(13);
+  await expect(page.locator('#board-grid [data-square="a2"]')).toBeFocused();
+  await press(0);
+  await press(12);
+  await press(12);
+  await press(0);
+  await expect(page.locator("#turn")).toHaveText("Black to move");
 });

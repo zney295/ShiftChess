@@ -45,19 +45,19 @@ export const STORY_CHAPTERS: StoryChapter[] = [
     numeral: "I",
     image: "./media/story-01-valcourt-workshop.jpg",
     location: { vi: "Xưởng Valcourt", en: "Valcourt Workshop" },
-    title: { vi: "Bên dưới mặt gỗ", en: "Beneath the Grain" },
+    title: { vi: "Bàn cờ biết quậy", en: "The Board with a Mind of Its Own" },
     lead: {
-      vi: "Tại xưởng Valcourt, Aurel Maren giấu một bộ bánh răng đồng thau dưới bàn cờ do chính tay ông làm.",
-      en: "At the Valcourt workshop, Aurel Maren hid a set of brass gears beneath a chessboard he made by hand.",
+      vi: "Ở xưởng Valcourt, Aurel Maren kéo kính bảo hộ xuống. Bàn cờ của ông vừa tự nháy mắt.",
+      en: "In the Valcourt workshop, Aurel Maren pulled down his oversized goggles. His chessboard had just winked at him.",
     },
     paragraphs: {
       vi: [
-        "Xưởng Valcourt làm cả đồ gỗ lẫn bộ máy đồng hồ. Aurel dùng gỗ phong sáng và gỗ óc chó sẫm để ghép mặt bàn cờ, rồi lắp bộ bánh răng bên dưới.",
-        "Cứ sau 20 nửa lượt, cơ cấu lại kích hoạt một lần SHIFT. Chỉ một cặp ô được đánh dấu cũng đủ làm thay đổi thế cờ mà hai bên vừa gây dựng.",
+        "Aurel giấu bánh răng đồng dưới những ô men mật ong và xanh ngọc. Đám Tốt đội mũ Sunspark đắc ý nhìn sang dàn Mã bờm hồng Shadowpop.",
+        "Cứ sau 20 nửa lượt, bàn cờ kích hoạt SHIFT. Đủ cho hai phe bày thế trận và cho Aurel hất tung nó bằng một tiếng tách.",
       ],
       en: [
-        "The Valcourt workshop made furniture and clockwork. Aurel fitted pale maple and dark walnut into a chessboard, then mounted the gears underneath.",
-        "Every 20 half-moves, the mechanism triggers a SHIFT. A single marked pair can change the position both players have spent the last ten turns building.",
+        "Aurel hid brass gears beneath honey and teal enamel tiles. Sunspark’s helmeted pawns grinned across at Shadowpop’s pink-maned knights.",
+        "The board triggers a SHIFT every 20 half-moves. That gives both sides time to set a trap and Aurel one good click to spring it.",
       ],
     },
     note: {
@@ -74,17 +74,17 @@ export const STORY_CHAPTERS: StoryChapter[] = [
     location: { vi: "Bàn cờ cơ khí", en: "The Clockwork Table" },
     title: { vi: "Hai ô được đánh dấu", en: "The Marked Pair" },
     lead: {
-      vi: "Aurel Maren cho người chơi biết trước hai ô sắp đổi chỗ. Từ lúc chúng được đánh dấu, cả hai bên đã phải tính lại nước đi.",
-      en: "Aurel Maren gave players advance warning. Once two squares were marked, both sides had to rethink their plans.",
+      vi: "Aurel Maren vừa cúi sát thì hai vòng sáng bật lên. Con Mã nhìn xuống chân mình như thể sàn nhà vừa hắt hơi.",
+      en: "Aurel Maren leaned in and two rings snapped to life. The knight looked down as if the floor had just sneezed.",
     },
     paragraphs: {
       vi: [
-        "Trong Swap, cặp A được báo ở nửa lượt 18. Đến nửa lượt 20, hai quân trên cặp ô ấy đổi chỗ. Mã sang ô khác màu sẽ hóa Tượng, còn Tượng sang ô khác màu sẽ hóa Mã.",
-        "Bộ máy còn có hai chế độ khác. Trong Slide, nếu một ô được đánh dấu đang trống, quân ở ô kia trượt sang đó. Trong Double, hai cặp A và B không chung ô đổi chỗ cùng lúc.",
+        "Swap báo cặp A ở nửa lượt 18 và đổi quân ở nửa lượt 20. Mã sang ô khác màu thì hóa Tượng. Tượng đổi màu ô thì hóa Mã.",
+        "Slide đưa quân sang ô trống được đánh dấu. Double đổi hai cặp A và B cùng lúc. Hai cặp dùng bốn ô riêng.",
       ],
       en: [
-        "In Swap, pair A is announced at ply 18. At ply 20, the pieces on those squares trade places. A knight that lands on a different-colored square becomes a bishop, and a bishop becomes a knight.",
-        "The mechanism has two other modes. In Slide, a piece moves into the other marked square if it is empty. In Double, two disjoint pairs, A and B, swap at the same time.",
+        "Swap marks pair A at ply 18 and trades the pieces at ply 20. A knight changing square color becomes a bishop. A bishop becomes a knight.",
+        "Slide sends a piece into the empty marked square. Double swaps pairs A and B at once. The pairs use four separate squares.",
       ],
     },
     note: {
@@ -101,8 +101,8 @@ export const STORY_CHAPTERS: StoryChapter[] = [
     location: { vi: "Sân Valcourt", en: "Valcourt Courtyard" },
     title: { vi: "Hai nước đi, một va chạm", en: "Two Moves, One Collision" },
     lead: {
-      vi: "Dưới tháp đồng hồ Valcourt, cả hai người chơi chọn nước đi trong im lặng. Đến lúc lộ nước, cả hai quân có thể rời bàn cờ.",
-      en: "Under the Valcourt clock tower, both players choose their moves in secret. When the moves are revealed, both pieces can come off the board.",
+      vi: "Dưới tháp đồng hồ Valcourt, hai Mã cùng nhắm d5. Cả hai đều tưởng mình là người duy nhất có ý tưởng đó.",
+      en: "Under Valcourt’s clock tower, two knights set their sights on d5. Each was sure the idea was theirs alone.",
     },
     paragraphs: {
       vi: [
@@ -128,17 +128,17 @@ export const STORY_CHAPTERS: StoryChapter[] = [
     location: { vi: "Thư viện và sân Valcourt", en: "The Library and Valcourt Courtyard" },
     title: { vi: "Hai nơi giữ nhịp", en: "Two Places to Keep Time" },
     lead: {
-      vi: "Ở Park, tháp đồng hồ nhìn xuống sân Valcourt. Ở Library, chiếc đồng hồ quả lắc đứng cạnh bàn cờ trong phòng đọc yên tĩnh của Aurel Maren.",
-      en: "In Park, the clock tower overlooks the Valcourt courtyard. In Library, a grandfather clock stands beside the board in Aurel Maren’s quiet reading room.",
+      vi: "Công viên có tháp đồng hồ nghiêng và tiếng chim. Thư viện có kệ sách xộc xệch và chiếc đèn đồng Aurel nhất quyết làm ngoại cỡ.",
+      en: "The park has birds and a leaning clock tower. The library has crooked shelves and the enormous brass lamp Aurel insisted on building.",
     },
     paragraphs: {
       vi: [
-        "Ngoài sân, tiếng chuông vọng qua những bức tường. Trong phòng đọc, từng tiếng tích tắc nghe rõ giữa hai nước đi.",
-        "Dù chọn khung cảnh nào, bạn vẫn có thể thử Double. Khi hai cặp ô cùng đổi chỗ, một thế cờ tưởng đã ổn định có thể đổi khác ở cả hai phía bàn cờ.",
+        "Ngoài sân, tiếng chim chen giữa hai nước đi. Trong phòng đọc, quả lắc đều nhịp, đôi khi có bánh răng chen lời.",
+        "Ở cả hai nơi, Double có thể đảo hai cặp ô trong một nhịp. Sunspark và Shadowpop đã sẵn sàng cho ván mới.",
       ],
       en: [
-        "In the courtyard, the bell carries over the walls. In the reading room, each tick is audible between moves.",
-        "You can try Double in either setting. When two pairs swap together, a settled position can change on both sides of the board.",
+        "Birds chirp between moves in the courtyard. Inside, the pendulum keeps time until a gear clicks in to interrupt.",
+        "Double can flip two pairs in one beat at either table. Sunspark and Shadowpop are ready for another round.",
       ],
     },
     note: {
@@ -161,12 +161,12 @@ export const SHIFT_PAGES: ShiftPage[] = [
     badge: { vi: "Mỗi 20 nửa lượt", en: "Every 20 half-moves" },
     title: { vi: "Bàn cờ đổi thế", en: "The Board Shifts" },
     subtitle: {
-      vi: "Bộ bánh răng của Aurel Maren nằm ngay dưới mặt bàn cờ gỗ phong và óc chó.",
-      en: "Aurel Maren’s brass gears sit just beneath the maple and walnut board.",
+      vi: "Bánh răng của Aurel Maren kêu tách một tiếng. Hai phe lập tức phải tính lại thế cờ.",
+      en: "Aurel Maren’s gears click once. Both teams have to rethink the board.",
     },
     summary: {
-      vi: "Cứ sau 20 nửa lượt, SHIFT tác động lên các ô được đánh dấu. Tùy chế độ, quân cờ có thể đổi chỗ theo một cặp, trượt vào ô trống hoặc đổi chỗ theo hai cặp cùng lúc.",
-      en: "Every 20 half-moves, SHIFT acts on the marked squares. Depending on the mode, pieces swap in one pair, slide into an empty square, or swap in two pairs at once.",
+      vi: "Cứ 20 nửa lượt, các ô đánh dấu kích hoạt SHIFT. Chọn luật để đổi một cặp, trượt vào ô trống hoặc đổi cả hai cặp.",
+      en: "Every 20 half-moves, marked squares trigger SHIFT. Pick a rule to swap one pair, slide into an empty square, or swap two pairs.",
     },
     rules: {
       vi: [
@@ -274,7 +274,7 @@ export const SHIFT_PAGES: ShiftPage[] = [
     rules: {
       vi: [
         "Ở nửa lượt 18 của Swap, mỗi bên bí mật chọn một nước cho nửa lượt 20.",
-        "Ở nửa lượt 20, hai nước được thực hiện đồng thời. Clash xảy ra nếu hai quân cùng đến một ô, lao thẳng vào nhau hoặc có đường đi cắt nhau.",
+        "Hai nước diễn ra cùng lúc ở nửa lượt 20. Clash xảy ra khi hai quân chung đích, đối đầu trực diện hoặc cắt đường nhau.",
         "Cả hai quân trong vụ va chạm đều bị loại. Kết quả hiển thị là Clash x2.",
       ],
       en: [
@@ -295,62 +295,69 @@ export const SHIFT_PAGES: ShiftPage[] = [
 export const TRAILER_SCENES: TrailerScene[] = [
   {
     image: "./media/story-01-valcourt-workshop.jpg",
-    durationSec: 5,
+    durationSec: 3.6,
     tag: { vi: "Xưởng Valcourt", en: "Valcourt Workshop" },
-    headline: { vi: "Một bàn cờ làm bằng tay", en: "A Chessboard Made by Hand" },
+    headline: { vi: "Bàn cờ biết chuyển mình", en: "The Board That Shifts" },
     subtitle: {
-      vi: "Aurel Maren ghép từng ô gỗ phong và óc chó.",
-      en: "Aurel Maren fits each maple and walnut square into place.",
+      vi: "Nghệ nhân Aurel Maren giấu cả một bộ máy đồng bên dưới mặt bàn gỗ.",
+      en: "Craftsman Aurel Maren hid a clockwork engine beneath the wooden board.",
     },
   },
   {
     image: "./media/story-02-clockwork-table.jpg",
-    durationSec: 5,
-    tag: { vi: "Bộ máy đồng thau", en: "Brass Clockwork" },
-    headline: { vi: "Cứ 20 nửa lượt, bàn cờ lại SHIFT", en: "Every 20 Half-Moves, the Board Shifts" },
+    durationSec: 3.4,
+    tag: { vi: "Nhịp đồng hồ · 20 nước", en: "Clockwork · 20 Plies" },
+    headline: { vi: "Báo trước hai nước", en: "Two Moves’ Warning" },
     subtitle: {
-      vi: "Bên dưới mặt gỗ, bánh răng chờ đến nhịp tiếp theo.",
-      en: "Beneath the wood, the gears wait for the next SHIFT.",
+      vi: "Ô sắp đổi sáng đèn ở nước 18 — đủ 20 nước, bàn cờ tự đảo nhịp.",
+      en: "Marked squares glow at ply 18 — at ply 20, the board shifts.",
     },
   },
   {
     image: "./media/shift-swap-morph.jpg",
-    durationSec: 5,
-    tag: { vi: "Swap và Square Morph", en: "Swap and Square Morph" },
-    headline: { vi: "Mã sang ô khác màu, hóa Tượng", en: "A Knight Changes Square Color and Becomes a Bishop" },
+    durationSec: 3.8,
+    tag: { vi: "Đổi chỗ · Biến hình", en: "Swap · Morph" },
+    headline: { vi: "Mã hóa Tượng trong chớp mắt", en: "Knights Turn to Bishops" },
     subtitle: {
-      vi: "Tượng qua ô khác màu cũng có thể hóa Mã.",
-      en: "A bishop can become a knight the same way.",
+      vi: "Đổi quân giữa hai ô đánh dấu; sang khác màu ô, Mã và Tượng tự đổi vai.",
+      en: "Two marked squares trade pieces; knights and bishops morph on opposite colors.",
     },
   },
   {
     image: "./media/shift-slide-double.jpg",
-    durationSec: 5,
-    tag: { vi: "Slide và Double", en: "Slide and Double" },
-    headline: { vi: "Một ô trống hay hai cặp ô?", en: "One Open Square or Two Pairs?" },
+    durationSec: 3.4,
+    tag: { vi: "Trượt ô · Đổi kép", en: "Slide · Double" },
+    headline: { vi: "Mở đường thế trận mới", en: "Open New Tactical Lines" },
     subtitle: {
-      vi: "Trượt một quân vào ô trống trong Slide hoặc đổi chỗ hai cặp cùng lúc trong Double.",
-      en: "Slide into an empty square or swap two pairs at once in Double.",
+      vi: "Quân trượt thẳng sang ô trống, hoặc hai cặp A · B cùng đổi chỗ một lượt.",
+      en: "Slide into an empty marked square, or swap two pairs at once.",
     },
   },
   {
     image: "./media/shift-simultaneous-clash.jpg",
-    durationSec: 5,
-    tag: { vi: "Clash x2", en: "Clash x2" },
-    headline: { vi: "Hai nước đi cùng lúc", en: "Two Moves at Once" },
+    durationSec: 3.6,
+    tag: { vi: "Nước 20 · Đánh cùng lúc", en: "Ply 20 · Simultaneous" },
+    headline: { vi: "Va chạm triệt tiêu ×2", en: "Double Clash!" },
     subtitle: {
-      vi: "Chọn nước trong bí mật. Nếu hai quân va chạm, cả hai bị loại.",
-      en: "Choose in secret. If the pieces collide, both are removed.",
+      vi: "Hai bên chốt nước bí mật — chung đích hay cắt đường là cùng rời bàn.",
+      en: "Lock secret moves together — collide or cross paths and both pieces fall.",
     },
   },
   {
     image: "./media/story-03-library-park-legacy.jpg",
-    durationSec: 5,
-    tag: { vi: "Park và Library", en: "Park and Library" },
-    headline: { vi: "Từ sân Valcourt đến phòng đọc", en: "From the Courtyard to the Reading Room" },
+    durationSec: 3.6,
+    tag: { vi: "Công viên · Thư viện", en: "Park · Library" },
+    headline: { vi: "Nhìn trước hai nước", en: "Think Two Moves Ahead" },
     subtitle: {
-      vi: "Chơi dưới tháp đồng hồ hay bên chiếc đồng hồ quả lắc của Aurel Maren.",
-      en: "Play beneath the clock tower or beside Aurel Maren’s grandfather clock.",
+      vi: "Đấu máy, hai người cùng máy hoặc trực tuyến — ván cờ đang chờ bạn.",
+      en: "Play vs Bot, local 2P, or online — your first match awaits.",
     },
   },
 ];
+
+let trailerTime = 0;
+export const TRAILER_STARTS = TRAILER_SCENES.map(({ durationSec }) => {
+  const start = Math.round(trailerTime * 10) / 10;
+  trailerTime += durationSec;
+  return start;
+});

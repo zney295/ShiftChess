@@ -13,7 +13,6 @@ export default defineConfig(({ mode }) => {
       include: [
         "chess.js",
         "three",
-        "three/addons/environments/RoomEnvironment.js",
         "three/addons/utils/BufferGeometryUtils.js",
         "three/addons/geometries/RoundedBoxGeometry.js",
       ],

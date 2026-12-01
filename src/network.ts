@@ -11,6 +11,7 @@ export type Room = {
   phase: "waiting" | "briefing" | "playing" | "ended";
   quick: boolean;
   setting: "park" | "library";
+  matchId?: string;
   state?: MatchState;
   simultaneous?: { w: boolean; b: boolean };
   revision: number;

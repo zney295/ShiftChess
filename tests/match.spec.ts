@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { clickMove } from "./board";
+import { boardPoint, clickMove } from "./board";
 
 async function switchLanguage(page: import("@playwright/test").Page, language: "en" | "vi", entrance = "#play-settings") {
   await page.locator(entrance).click();
@@ -23,6 +23,7 @@ test("two players see a capture, a countdown, and a SHIFT in the library", async
   await expect(page.locator("#briefing-badge-map")).toHaveText("Thư viện");
   await expect(page.locator("#briefing-badge-timing")).toContainText("Định kỳ mỗi 10 lượt");
   await page.locator("#accept-shift").click();
+  await expect(page.locator("#piece")).toBeEnabled();
   await expect(page.locator("#viewport canvas")).toBeVisible();
   await expect(page.locator("#turn")).toHaveText("Lượt Trắng");
   await expect(page.locator("#shift-pips")).toHaveAttribute("aria-valuetext", "SHIFT sau 20 nước");
@@ -163,7 +164,7 @@ test("rated bot match records Elo once, allows final-position inspection, and ve
 
   await page.locator("#start").click();
   await expect(page.locator("#mode-profile-elo")).toHaveText("1200");
-  await expect(page.locator(".mode-miniboard")).toHaveCount(3);
+  await expect(page.locator(".mode-option")).toHaveCount(3);
 
   // Start a rated Bot match (Normal = Elo 1200)
   await page.locator("#difficulty").selectOption("normal");
@@ -196,7 +197,7 @@ test("rated bot match records Elo once, allows final-position inspection, and ve
   expect(errors).toEqual([]);
 });
 
-test("verifies 3D active-SHIFT board with Vermilion/Jade surface alteration and simultaneous dock", async ({
+test("keeps the 3D board framed when the simultaneous SHIFT notice opens", async ({
   page,
 }) => {
   const errors: string[] = [];
@@ -214,7 +215,7 @@ test("verifies 3D active-SHIFT board with Vermilion/Jade surface alteration and 
   await page.locator("#local-mode").click();
   await page.locator("#accept-shift").click();
   await expect(page.locator("#piece")).toBeEnabled();
-  const initialCamera = await page.locator("canvas").getAttribute("data-camera-position");
+  await expect(page.locator("#board-focus")).toHaveAttribute("aria-pressed", "true");
   const moves: [string, string][] = [
     ["e2", "e4"], ["e7", "e5"],
     ["g1", "f3"], ["b8", "c6"],
@@ -235,6 +236,35 @@ test("verifies 3D active-SHIFT board with Vermilion/Jade surface alteration and 
     await expect(page.locator("#log li")).toHaveCount(index + 1);
   }
   await expect(page.locator("#simultaneous-banner")).toBeVisible();
-  expect(await page.locator("canvas").getAttribute("data-camera-position")).toBe(initialCamera);
+  for (const compact of [false, true]) {
+    if (compact) {
+      await page.keyboard.press("f");
+      await expect(page.locator("#play-fullscreen")).toHaveAccessibleName("Toàn màn hình");
+      await page.setViewportSize({ width: 320, height: 480 });
+      await page.locator("html").evaluate((root) => { root.dataset.uiSize = "large"; });
+      await page.locator("#board-focus").click();
+      await expect(page.locator("#board-focus")).toHaveAttribute("aria-pressed", "true");
+      await expect(page.locator("#simultaneous-detail")).toBeInViewport({ ratio: 1 });
+    }
+    const board = (await page.locator("#viewport canvas").boundingBox())!;
+    // The compact notice can change the available height. All corner squares must still fit.
+    expect(board.height).toBeGreaterThan(135);
+    for (const square of ["a1", "h1", "a8", "h8"]) {
+      const point = await boardPoint(page, square, { height: 0.8 });
+      expect(point.x).toBeGreaterThan(board.x);
+      expect(point.x).toBeLessThan(board.x + board.width);
+      expect(point.y).toBeGreaterThan(board.y);
+      expect(point.y).toBeLessThan(board.y + board.height);
+    }
+  }
+  await page.keyboard.press("g");
+  await page.locator("#piece").selectOption("h3");
+  await page.locator("#target").selectOption("h4");
+  await page.locator("#confirm-move").click();
+  const handoff = page.locator("#simultaneous-handoff");
+  await expect(handoff).toBeInViewport({ ratio: 1 });
+  expect((await page.locator("#viewport canvas").boundingBox())!.height).toBeGreaterThan(135);
+  await handoff.click();
+  await expect(page.locator("#simultaneous-detail")).toHaveText("Đen đang chọn nước kín");
   expect(errors).toEqual([]);
 });

@@ -1,32 +1,36 @@
-import { icons, modeBanners, pieceSvg } from "./icons";
+import { icons, pieceIcon } from "./icons";
 import { renderShiftCodexShell } from "./shift-pages";
 import { renderShowcaseBoards } from "./showcase";
+import boardPreview from "./assets/board-preview.jpg";
 
-const turnRing = '<svg class="turn-ring" viewBox="0 0 60 60" aria-hidden="true"><circle cx="30" cy="30" r="27"/><circle class="turn-sweep" cx="30" cy="30" r="27" pathLength="100"/></svg>';
+const brand = '<span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>';
+const turnRing = '<span class="turn-track" aria-hidden="true"></span>';
 const shiftRules = `
   <li class="briefing-rule-item"><span class="rule-icon">${icons.shiftGrid}</span><span data-copy="shiftNotice"></span></li>
   <li class="briefing-rule-item"><span class="rule-icon">${icons.shield}</span><span data-copy="shiftSafety"></span></li>
 `;
+const playerCard = (name: "white" | "black", side: "w" | "b") => `
+  <section id="${name}-player" class="player-card ${name}-player" data-side="${side}">
+    <span class="player-avatar" aria-hidden="true">${pieceIcon("k", side, "hero-portrait")}</span>
+    <strong class="player-name" data-copy="${name}Side"></strong>
+    <span id="${name}-self" class="player-self" data-copy="you" hidden></span>
+    <div class="captured-pieces" id="captured-${name}" data-label="captured${side === "w" ? "White" : "Black"}"></div>
+    <span id="advantage-${name}" class="material-score"></span>
+    <span id="${name}-clock" class="chess-clock" role="timer" data-label="${name}Clock" hidden></span>
+    <div class="player-token">${turnRing}<span class="turn-seconds" role="timer" data-label="turnClock"></span></div>
+  </section>`;
 
 export const template = `
-  <section id="viewport" class="viewport playing" data-label="board">
-    <div id="board-grid" class="board-grid" role="grid" data-label="board" hidden inert></div>
-  </section>
-  <div id="board-toast" class="board-toast" role="status">
-    <div><strong id="board-toast-title"></strong><p id="board-toast-text"></p></div>
-  </div>
-  <section id="prologue-overlay" class="prologue-overlay" role="dialog" aria-modal="true" aria-labelledby="prologue-text" hidden>
-    <button id="prologue-skip" class="prologue-skip" type="button" data-copy="prologueSkip"></button>
+  <dialog id="prologue-overlay" class="prologue-overlay" aria-labelledby="prologue-title">
     <div class="prologue-stage">
       <figure class="prologue-media">
-        <img id="prologue-art" class="prologue-art" alt="ShiftChess Valcourt story">
-        <span id="prologue-location" class="prologue-location"></span>
+        <img id="prologue-art" class="prologue-art" alt="">
+        <figcaption id="prologue-location"></figcaption>
       </figure>
       <div class="prologue-content">
-        <div class="prologue-chapter">
-          <span class="prologue-rule-line" aria-hidden="true"></span>
+        <div class="prologue-top">
           <span id="prologue-numeral" class="prologue-numeral">I</span>
-          <span class="prologue-rule-line" aria-hidden="true"></span>
+          <button id="prologue-skip" class="icon-button" type="button" data-label="close">×</button>
         </div>
         <h2 id="prologue-title" class="prologue-title"></h2>
         <p id="prologue-text" class="prologue-text" aria-live="polite"></p>
@@ -35,77 +39,64 @@ export const template = `
         <div id="prologue-dots" class="prologue-dots" aria-hidden="true">
           <i></i><i></i><i></i><i></i>
         </div>
-        <div class="prologue-actions">
+        <div class="menu-actions prologue-actions">
           <button id="prologue-prev" class="secondary-button" type="button" data-copy="prologuePrev"></button>
           <button id="prologue-watch-video" class="ghost-button" type="button" data-copy="codexWatchVideo"></button>
           <button id="prologue-launch" class="secondary-button" type="button"></button>
-          <button id="prologue-action" class="prologue-action primary" type="button" data-copy="prologueContinue"></button>
+          <button id="prologue-action" class="primary" type="button" data-copy="prologueContinue" autofocus></button>
         </div>
       </div>
     </div>
-  </section>
+  </dialog>
   <section id="start-screen" class="menu-screen" aria-labelledby="start-title">
     <div class="start-shell">
-      <div class="start-panel">
-        <div class="start-panel-inner">
-          <header class="start-hero">
-            <div class="start-title-row">
-              ${icons.brandMark}
-              <div class="start-title-copy">
-                <div class="start-title-top">
-                  <h1 id="start-title"><span class="brand-shift">Shift</span><span class="brand-chess">Chess</span></h1>
-                  <div class="start-top-links">
-                    <button id="start-lore" class="lore-link" type="button">${icons.storyBook}<span data-copy="loreLink"></span></button>
-                    <button id="open-codex" class="lore-link codex-pill-link" type="button">${icons.playArrow}<span data-copy="codexLink"></span></button>
-                  </div>
-                </div>
-                <p class="muted start-subtitle" data-copy="subtitle"></p>
-              </div>
-            </div>
-          </header>
-
-          <div id="shift-showcase" class="start-shift-showcase" data-showcase="swap">
-            <div class="showcase-header">
-              <div class="showcase-heading-group">
-                <span id="showcase-index" class="showcase-index" hidden>01</span>
-                <strong class="showcase-title" data-copy="showcaseTitle"></strong>
-                <span id="showcase-tag" class="showcase-tag" data-copy="showcaseTagSwap"></span>
-              </div>
-              <div class="showcase-nav">
-                <button id="showcase-prev" class="showcase-arrow" type="button" data-label="showcasePrev" aria-label="Previous">‹</button>
-                <button id="showcase-next" class="showcase-arrow" type="button" data-label="showcaseNext" aria-label="Next">›</button>
-              </div>
-            </div>
-            <div class="showcase-stage">
-              ${renderShowcaseBoards()}
-            </div>
-            <p id="showcase-caption" class="showcase-caption" data-copy="showcaseCaptionSwap"></p>
-            <div class="showcase-tabs" role="tablist" aria-label="SHIFT">
-              <button type="button" class="showcase-tab" data-showcase-tab="swap" aria-selected="true">${icons.swapArrows}<span data-copy="showcaseTabSwap"></span><i class="tab-progress" aria-hidden="true"></i></button>
-              <button type="button" class="showcase-tab" data-showcase-tab="slide" aria-selected="false">${icons.slideArrow}<span data-copy="showcaseTabSlide"></span><i class="tab-progress" aria-hidden="true"></i></button>
-              <button type="button" class="showcase-tab" data-showcase-tab="clash" aria-selected="false">${icons.clashBurst}<span data-copy="showcaseTabClash"></span><i class="tab-progress" aria-hidden="true"></i></button>
-            </div>
-          </div>
-
-          <div class="start-bottom">
-            <div class="start-actions">
-              <button class="primary" id="start" type="button"><span data-copy="start"></span>${icons.playArrow}</button>
-              <button id="start-guide" type="button" data-open="help-dialog">${icons.guide}<span data-copy="help"></span></button>
-              <button id="start-settings" type="button" data-open="preferences-dialog">${icons.settings}<span data-copy="preferences"></span></button>
-            </div>
-            <div id="start-profile" class="profile-strip">
-              <div class="profile-meta">
-                <strong id="profile-name"></strong>
-                <span class="profile-scope" data-copy="localProfileLabel"></span>
-              </div>
-              <div class="profile-rating">
-                <span class="profile-elo"><span data-copy="eloLabel"></span> <strong id="profile-elo-value">1200</strong></span>
-                <span id="profile-record" class="profile-record"></span>
-              </div>
-            </div>
+      <header class="start-header">
+        <span class="wordmark">${brand}ShiftChess</span>
+        <nav class="start-nav" data-label="startNav">
+          <button id="open-codex" class="nav-link" type="button" data-copy="codexLink"></button>
+          <button id="start-lore" class="nav-link" type="button" data-copy="loreLink"></button>
+          <button id="start-settings" class="icon-button" type="button" data-open="preferences-dialog" data-tooltip="preferences">${icons.settings}</button>
+        </nav>
+      </header>
+      <div class="start-hero">
+        <div class="hero-content">
+          <h1 id="start-title"><span data-copy="heroTitle"></span> <em data-copy="heroAccent"></em></h1>
+          <p class="hero-lead" data-copy="subtitle"></p>
+          <div class="start-actions">
+            <button id="start" class="primary" type="button"><span data-copy="start"></span><span aria-hidden="true">${icons.playArrow}</span></button>
+            <button id="try-shift" class="secondary-button" type="button"><span aria-hidden="true">${icons.swapArrows}</span><span data-copy="tryShift"></span></button>
+            <button id="start-guide" type="button" data-open="help-dialog"><span data-copy="help"></span></button>
           </div>
         </div>
+        <figure id="start-board-mount" class="hero-board" aria-labelledby="preview-label">
+          <img class="hero-still" src="${boardPreview}" alt="" decoding="async">
+          <section id="viewport" class="viewport" data-label="board">
+            <div id="board-grid" class="board-grid" role="grid" data-label="board" hidden inert></div>
+          </section>
+          <button id="preview-motion" class="icon-button" type="button" hidden></button>
+          <figcaption id="preview-label" data-copy="boardPreview" hidden></figcaption>
+        </figure>
       </div>
+      <section id="shift-showcase" class="shift-showcase" data-showcase="swap" aria-labelledby="showcase-title">
+        <div class="showcase-controls">
+          <h2 id="showcase-title" data-copy="showcaseTitle"></h2>
+          <div class="showcase-tabs" role="tablist" aria-labelledby="showcase-title">
+            <button id="preview-swap" type="button" role="tab" aria-controls="showcase-panel" data-showcase-tab="swap" aria-selected="true"><span data-copy="showcaseTabSwap"></span></button>
+            <button id="preview-slide" type="button" role="tab" aria-controls="showcase-panel" data-showcase-tab="slide" aria-selected="false"><span data-copy="showcaseTabSlide"></span></button>
+            <button id="preview-clash" type="button" role="tab" aria-controls="showcase-panel" data-showcase-tab="clash" aria-selected="false"><span data-copy="showcaseTabClash"></span></button>
+          </div>
+        </div>
+        <div id="showcase-panel" class="showcase-panel" role="tabpanel" aria-labelledby="preview-swap">
+          ${renderShowcaseBoards()}
+          <p id="showcase-caption"></p>
+          <button id="showcase-details" class="icon-button" type="button" data-tooltip="ruleDetails"><span aria-hidden="true">↗</span></button>
+        </div>
+      </section>
+      <footer id="start-profile" class="profile-strip">
+        <div class="profile-name"><strong id="profile-name"></strong></div>
+        <div class="profile-rating"><span data-copy="eloLabel"></span> <strong id="profile-elo-value">1200</strong></div>
+        <span id="profile-record" class="profile-record"></span>
+      </footer>
     </div>
   </section>
   <section id="codex-screen" class="menu-screen codex-screen" aria-labelledby="codex-title" hidden>
@@ -113,55 +104,34 @@ export const template = `
   </section>
   <section id="mode-screen" class="menu-screen" aria-labelledby="mode-title" hidden>
     <div class="mode-shell">
-      <div class="mode-header">
-        <div class="mode-header-left">
-          <button id="mode-back" class="mode-back-button" type="button">
-            <span class="back-arrow" aria-hidden="true">←</span>
-            <span data-copy="back"></span>
-          </button>
+      <button id="mode-back" class="back-button" type="button"><span aria-hidden="true">←</span><span data-copy="back"></span></button>
+      <div class="mode-layout">
+        <header class="mode-header">
           <h1 id="mode-title" data-copy="chooseMode"></h1>
-        </div>
-        <div class="mode-rule-bar" role="tablist" data-label="shiftRuleLabel" aria-label="SHIFT">
-          <span class="mode-rule-caption" data-copy="shiftRuleLabel"></span>
-          <button type="button" class="mode-rule-chip" data-effect-choice="auto" aria-selected="true" data-copy="ruleAuto"></button>
-          <button type="button" class="mode-rule-chip" data-effect-choice="swap" aria-selected="false" data-copy="swap"></button>
-          <button type="button" class="mode-rule-chip" data-effect-choice="slide" aria-selected="false" data-copy="slide"></button>
-          <button type="button" class="mode-rule-chip" data-effect-choice="double" aria-selected="false" data-copy="double"></button>
-        </div>
-        <div class="mode-profile-pill">
-          <strong id="mode-profile-name"></strong>
-          <span class="mode-profile-sep" aria-hidden="true">·</span>
-          <span class="mode-profile-elo"><span data-copy="eloLabel"></span> <strong id="mode-profile-elo">1200</strong></span>
-          <span class="mode-profile-scope" data-copy="localProfileLabel"></span>
-        </div>
-      </div>
-      <p id="mode-error" role="alert"></p>
-      <div class="mode-list">
-        <button id="local-mode" class="mode-option" type="button">
-          <div class="mode-banner-wrap">
-            ${modeBanners.local}
-            <span class="mode-rating-tag" data-rated="false" data-copy="unratedBadge"></span>
-          </div>
-          <div class="mode-card-body">
-            <div class="mode-info">
-              <strong class="mode-name" data-copy="localMode"></strong>
-              <span class="mode-desc" data-copy="localHint"></span>
+          <p class="mode-profile"><strong id="mode-profile-name"></strong><span><span data-copy="eloLabel"></span> <b id="mode-profile-elo">1200</b></span></p>
+          <section class="mode-rules" aria-labelledby="mode-rule-title">
+            <h2 id="mode-rule-title" data-copy="shiftRuleLabel"></h2>
+            <div class="mode-rule-bar" role="tablist" aria-labelledby="mode-rule-title">
+              <button id="effect-auto" type="button" role="tab" aria-controls="rule-summary" data-effect-choice="auto" aria-selected="true" data-copy="ruleAuto"></button>
+              <button id="effect-swap" type="button" role="tab" aria-controls="rule-summary" data-effect-choice="swap" aria-selected="false" data-copy="swap"></button>
+              <button id="effect-slide" type="button" role="tab" aria-controls="rule-summary" data-effect-choice="slide" aria-selected="false" data-copy="slide"></button>
+              <button id="effect-double" type="button" role="tab" aria-controls="rule-summary" data-effect-choice="double" aria-selected="false" data-copy="double"></button>
             </div>
-            <div class="mode-action-hint">
-              <span data-copy="playLocal"></span>
-              <span class="arrow" aria-hidden="true">→</span>
-            </div>
-          </div>
-        </button>
-        <div class="mode-option bot-option">
-          <div class="mode-banner-wrap">
-            ${modeBanners.bot}
-            <span id="bot-rating-tag" class="mode-rating-tag" data-rated="true"></span>
-          </div>
-          <div class="mode-card-body">
-            <div id="bot-mode" class="mode-info">
-              <strong class="mode-name" data-copy="botMode"></strong>
-              <span class="mode-desc" data-copy="botHint"></span>
+            <p id="rule-summary" class="muted" role="tabpanel" aria-labelledby="effect-auto"></p>
+          </section>
+        </header>
+        <div class="mode-list">
+          <p id="mode-error" role="alert"></p>
+          <button id="local-mode" class="mode-option mode-row" type="button">
+            <span class="mode-symbol" aria-hidden="true">${pieceIcon("p", "w")}</span>
+            <span class="mode-info"><strong data-copy="localMode"></strong><span class="muted" data-copy="localHint"></span></span>
+            <span class="mode-arrow" aria-hidden="true">→</span>
+          </button>
+          <div class="mode-option bot-option">
+            <div id="bot-mode" class="mode-row">
+              <span class="mode-symbol" aria-hidden="true">${pieceIcon("n", "b")}</span>
+              <div class="mode-info"><strong data-copy="botMode"></strong><span class="muted" data-copy="botHint"></span></div>
+              <span id="bot-rating-tag" class="mode-rating-tag"></span>
             </div>
             <div class="bot-fields">
               <label class="bot-field">
@@ -180,61 +150,46 @@ export const template = `
                   <option value="random" data-copy="randomTheme"></option>
                 </select>
               </label>
+              <button id="start-bot" class="primary" type="button" data-copy="enter"></button>
             </div>
-            <button id="start-bot" class="primary mode-submit" type="button" data-copy="enter"></button>
           </div>
+          <button id="online-mode" class="mode-option mode-row" type="button">
+            <span class="mode-symbol" aria-hidden="true">${pieceIcon("r", "w")}</span>
+            <span class="mode-info"><strong data-copy="onlineMode"></strong><span class="muted" data-copy="onlineHint"></span></span>
+            <span class="mode-arrow" aria-hidden="true">→</span>
+          </button>
         </div>
-        <button id="online-mode" class="mode-option" type="button">
-          <div class="mode-banner-wrap">
-            ${modeBanners.online}
-            <span class="mode-rating-tag" data-rated="true" data-copy="ratedBadge"></span>
-          </div>
-          <div class="mode-card-body">
-            <div class="mode-info">
-              <strong class="mode-name" data-copy="onlineMode"></strong>
-              <span class="mode-desc" data-copy="onlineHint"></span>
-            </div>
-            <div class="mode-action-hint">
-              <span data-copy="findMatch"></span>
-              <span class="arrow" aria-hidden="true">→</span>
-            </div>
-          </div>
-        </button>
       </div>
     </div>
   </section>
 
   <section id="online-screen" class="menu-screen" aria-labelledby="online-title" hidden>
     <div class="setup-shell online-shell">
-      <h1 id="online-title" data-copy="onlineMode"></h1>
-      <p id="online-error" class="muted" role="alert"></p>
-
-      <div class="online-group quick-group">
-        <div class="online-field">
-          <label for="player-name" class="online-label" data-copy="playerName"></label>
-          <input id="player-name" maxlength="24" autocomplete="nickname" value="Player" class="online-input">
-        </div>
-        <button id="quick" class="primary mode-submit" type="button" data-copy="quick"></button>
-      </div>
-
-      <div class="online-divider" role="separator">
-        <span class="online-divider-line" aria-hidden="true"></span>
-        <span class="online-divider-text" data-copy="orPrivateRoom"></span>
-        <span class="online-divider-line" aria-hidden="true"></span>
-      </div>
-
-      <div class="online-group private-group">
-        <button id="create-room" class="secondary-button create-room-btn" type="button" data-copy="createRoom"></button>
-        <form id="join-form" class="join-room-card">
-          <div class="room-code-field">
-            <label for="room-code" class="online-label" data-copy="roomCode"></label>
-            <input id="room-code" maxlength="6" data-label="roomCode" placeholder="ABC234" autocomplete="off" autocapitalize="characters" required pattern="[A-Za-z2-9]{6}" class="online-input room-code-input">
+      <header class="setup-header">
+        <button class="back-button" type="button" data-back="mode"><span aria-hidden="true">←</span><span data-copy="back"></span></button>
+        <h1 id="online-title" data-copy="onlineMode"></h1>
+        <label class="field online-name"><span data-copy="playerName"></span><input id="player-name" maxlength="24" autocomplete="nickname" value="Player"></label>
+      </header>
+      <p id="online-error" role="alert"></p>
+      <div class="online-choices">
+        <section class="online-group" aria-labelledby="quick-title">
+          <h2 id="quick-title" data-copy="quickTitle"></h2>
+          <p class="muted" data-copy="quickHint"></p>
+          <button id="quick" class="primary" type="button" data-copy="quick"></button>
+        </section>
+        <section class="online-group" aria-labelledby="private-title">
+          <h2 id="private-title" data-copy="privateTitle"></h2>
+          <form id="join-form">
+            <label class="field"><span data-copy="roomCode"></span><input id="room-code" maxlength="6" placeholder="ABC234" autocomplete="off" autocapitalize="characters" required pattern="[A-Za-z2-9]{6}"></label>
+            <div class="menu-actions room-actions">
+              <button value="join" type="submit" data-copy="joinRoom"></button>
+              <button value="watch" type="submit" data-copy="spectate"></button>
+            </div>
+          </form>
+          <div class="room-create">
+            <button id="create-room" class="text-button" type="button" data-copy="createRoom"></button>
           </div>
-          <div class="join-actions">
-            <button value="join" type="submit" class="secondary-button" data-copy="joinRoom"></button>
-            <button value="watch" type="submit" class="ghost-button" data-copy="spectate"></button>
-          </div>
-        </form>
+        </section>
       </div>
 
       <details id="server-config" class="server-config">
@@ -246,79 +201,75 @@ export const template = `
         </div>
       </details>
 
-      <div class="online-footer">
-        <button class="mode-back-button online-back-btn" type="button" data-back="mode">
-          <span class="back-arrow" aria-hidden="true">←</span>
-          <span data-copy="back"></span>
-        </button>
-      </div>
     </div>
   </section>
   <section id="lobby-screen" class="menu-screen" aria-labelledby="lobby-title" hidden>
-    <div class="setup-shell"><h1 id="lobby-title" data-copy="lobby"></h1><p id="connection-state" role="status"></p>
-      <div class="invite-code"><span data-copy="roomCode"></span><strong id="invite-code"></strong><button id="copy-code" data-copy="copyCode"></button></div>
-      <ul id="players" class="players"></ul><p id="lobby-hint" class="muted"></p>
-      <div class="menu-actions"><button id="cancel-online" data-copy="cancelSearch"></button><button id="ready" class="primary" data-copy="ready"></button></div>
+    <div class="setup-shell lobby-shell">
+      <header class="setup-header"><h1 id="lobby-title" data-copy="lobby"></h1><p id="connection-state" class="connection-state" role="status"></p></header>
+      <div class="lobby-content">
+        <div class="invite-code"><span data-copy="roomCode"></span><strong id="invite-code"></strong><button id="copy-code" type="button" data-copy="copyCode"></button></div>
+        <ul id="players" class="players"></ul><p id="lobby-hint" class="muted"></p>
+      </div>
+      <div class="menu-actions"><button id="cancel-online" type="button" data-copy="cancelSearch"></button><button id="ready" class="primary" type="button" data-copy="ready"></button></div>
     </div>
   </section>
   <section id="play-screen" class="play-screen" data-label="play" hidden>
-      <section id="white-player" class="player-card white-player" data-side="w">
-        <div class="player-token">${turnRing}<span class="player-avatar" aria-hidden="true">${pieceSvg("k", "light", "avatar-piece-svg")}</span><span class="turn-seconds" role="timer" data-label="turnClock"></span></div>
-        <div class="player-details"><span id="white-clock" class="chess-clock" role="timer" data-label="whiteClock" hidden></span><div id="captured-white" class="captured-pieces" data-captured-side="b" data-label="capturedWhite"></div><span id="advantage-white" class="material-score"></span></div>
-      </section>
-      <section id="black-player" class="player-card black-player" data-side="b">
-        <div class="player-token">${turnRing}<span class="player-avatar" aria-hidden="true">${pieceSvg("k", "dark", "avatar-piece-svg")}</span><span class="turn-seconds" role="timer" data-label="turnClock"></span></div>
-        <div class="player-details"><span id="black-clock" class="chess-clock" role="timer" data-label="blackClock" hidden></span><div id="captured-black" class="captured-pieces" data-captured-side="w" data-label="capturedBlack"></div><span id="advantage-black" class="material-score"></span></div>
-      </section>
-    <div class="player-hud">
-      <div id="turn-hud" class="hud-panel turn-hud" data-side="w">
-        <span class="turn-dot" aria-hidden="true"></span>
-        <div id="turn" class="turn-label" role="status" aria-live="polite"></div>
-      </div>
-      <section class="hud-panel event shift-widget" data-label="event">
-        <div class="shift-bar-main">
-          <button id="shift-info" type="button" data-label="sharedShift" aria-haspopup="dialog" aria-controls="shift-rules-dialog"><span class="shift-gear-wrap" aria-hidden="true">${icons.escapementGear}</span><span class="shift-symbol" aria-hidden="true">${icons.swapArrows}</span><span id="shift-heading"></span><span class="info-symbol" aria-hidden="true">?</span></button>
-          <div id="shift-pips" class="shift-pips" role="progressbar" aria-label="SHIFT" aria-valuemin="0" aria-valuemax="10" aria-valuenow="0"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
-          <span id="shift-countdown" class="shift-countdown"></span>
-        </div>
-        <p id="event" aria-live="polite"></p>
-      </section>
-      <nav class="hud-panel board-tools" data-label="tools">
+    <header class="match-bar">
+      <div class="match-context">${brand}<span id="match-label" data-copy="matchLabel"></span><span class="match-separator" aria-hidden="true"></span><span id="match-identity"></span></div>
+      <nav class="board-tools" data-label="tools">
         <button class="icon-button history-link" type="button" data-open="history-dialog" data-tooltip="recent" aria-keyshortcuts="h">${icons.history}</button>
+        <button class="icon-button coordinates-link" type="button" data-open="moves-dialog" data-tooltip="coordinates" aria-keyshortcuts="g">${icons.shiftGrid}<span class="dock-label" aria-hidden="true" data-copy="move"></span></button>
         <button id="play-settings" class="icon-button" type="button" data-open="preferences-dialog" data-tooltip="preferences" aria-haspopup="dialog" aria-controls="preferences-dialog">${icons.settings}</button>
-        <button id="menu" class="icon-button" type="button" data-open="menu-dialog" data-tooltip="menu" aria-haspopup="dialog" aria-controls="menu-dialog">${icons.menu}</button>
+        <button id="board-focus" class="icon-button" type="button" data-label="boardFocus" aria-controls="match-sidebar" aria-pressed="false">${icons.sidebar}</button>
+        <button id="play-fullscreen" class="icon-button" type="button" aria-keyshortcuts="f" hidden>${icons.fullscreen}</button>
+        <button id="menu" class="icon-button" type="button" data-open="menu-dialog" data-tooltip="menu" aria-haspopup="dialog" aria-controls="menu-dialog">${icons.menu}<span class="dock-label" aria-hidden="true" data-copy="menu"></span></button>
       </nav>
-    </div>
-    <div id="fx-callout" class="fx-callout" aria-hidden="true" hidden></div>
-    <div id="shift-splash" class="shift-splash" aria-hidden="true" hidden>
-      <strong id="shift-splash-title"></strong>
-      <span id="shift-splash-text"></span>
-    </div>
-    <div id="simultaneous-banner" class="simultaneous-banner" role="status" aria-live="polite" hidden>
-      <div class="simultaneous-copy">
-        <strong id="simultaneous-title"></strong>
-        <span id="simultaneous-detail"></span>
+    </header>
+    <div class="match-layout">
+      <div class="arena">
+        ${playerCard("black", "b")}
+        <div id="match-board-mount" class="match-board">
+          <div id="board-toast" class="board-toast" role="status"><strong id="board-toast-title"></strong><p id="board-toast-text"></p></div>
+          <div id="fx-callout" class="fx-callout" aria-hidden="true" hidden></div>
+          <div id="shift-splash" class="shift-splash" aria-hidden="true" hidden><strong id="shift-splash-title"></strong><span id="shift-splash-text"></span></div>
+        </div>
+        ${playerCard("white", "w")}
       </div>
-      <div class="simultaneous-locks">
-        <span id="lock-w" class="lock-pill" data-locked="false">${pieceSvg("k", "light", "lock-piece-svg")}</span>
-        <span id="lock-b" class="lock-pill" data-locked="false">${pieceSvg("k", "dark", "lock-piece-svg")}</span>
+      <div id="match-sidebar" class="match-sidebar">
+        <div id="turn-hud" class="turn-hud" data-side="w">
+          <span class="hud-caption" data-copy="turnLabel"></span>
+          <div class="turn-reading"><span class="turn-dot" aria-hidden="true"></span><div id="turn" role="status" aria-live="polite"></div></div>
+        </div>
+        <section class="shift-widget" data-label="event">
+          <div class="shift-bar-main">
+            <button id="shift-info" type="button" data-label="sharedShift" aria-haspopup="dialog" aria-controls="shift-rules-dialog"><span class="shift-symbol" aria-hidden="true">${icons.swapArrows}</span><span id="shift-heading"></span><span class="info-symbol" aria-hidden="true">↗</span></button>
+            <div id="shift-pips" class="shift-pips" role="progressbar" aria-label="SHIFT" aria-valuemin="0" aria-valuemax="10" aria-valuenow="0"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+            <span id="shift-countdown" class="shift-countdown"></span>
+          </div>
+          <p id="event" aria-live="polite"></p>
+        </section>
+        <div id="simultaneous-banner" class="simultaneous-banner" hidden>
+          <div class="simultaneous-copy" role="status"><strong id="simultaneous-title"></strong><span id="simultaneous-detail"></span></div>
+          <div id="simultaneous-locks" class="simultaneous-locks"><span id="lock-w" class="lock-pill" data-locked="false">♔</span><span id="lock-b" class="lock-pill" data-locked="false">♚</span></div>
+          <button id="simultaneous-handoff" class="primary" type="button" hidden></button>
+        </div>
+        <button id="reopen-result" class="primary" type="button" data-copy="showResult" hidden></button>
+        <section class="match-moves" aria-labelledby="inline-log-title">
+          <h2 id="inline-log-title" class="hud-caption" data-copy="recent"></h2>
+          <p id="inline-log-empty" class="muted" data-copy="noMoves"></p>
+          <ol id="inline-log"></ol>
+        </section>
+        <p class="arena-location"><span class="location-mark" aria-hidden="true">◇</span><span id="location"></span></p>
       </div>
-      <button id="simultaneous-handoff" class="primary" type="button" hidden></button>
     </div>
-    <button id="reopen-result" class="reopen-result-btn primary" type="button" data-copy="showResult" hidden></button>
   </section>
   <dialog id="briefing" class="game-dialog briefing-modal" aria-labelledby="briefing-title">
     <div class="briefing-header">
-      <div class="briefing-title-wrap">
-        <h2 id="briefing-title" class="briefing-title"></h2>
-        <span id="briefing-lore-tag" class="briefing-lore-tag"></span>
-      </div>
-      <p id="briefing-lore" class="briefing-lore"></p>
+      <h2 id="briefing-title" class="briefing-title"></h2>
       <div class="briefing-badges">
         <span id="briefing-badge-map" class="briefing-badge badge-map"></span>
         <span id="briefing-badge-timing" class="briefing-badge badge-timing"></span>
       </div>
-      <p id="briefing-map" class="sr-only" aria-hidden="true"></p>
     </div>
     <div class="briefing-callout">
       <p id="briefing-effect" class="briefing-effect-text"></p>
@@ -355,6 +306,7 @@ export const template = `
   </dialog>
   <dialog id="history-dialog" class="game-dialog" data-label="recent">
     <div class="dialog-head"><h2 data-copy="recent"></h2><button data-close data-label="close" class="close-button">×</button></div>
+    <p id="history-empty" class="muted" data-copy="noMoves"></p>
     <ol id="log" data-label="recent"></ol>
     <button id="undo" type="button" data-copy="undo"></button>
   </dialog>
@@ -389,18 +341,18 @@ export const template = `
     </div>
     <h3 class="shortcuts-heading" data-copy="shortcutsTitle"></h3>
     <dl class="shortcuts"><dt><kbd>Esc</kbd></dt><dd data-copy="menu"></dd><dt><kbd>F</kbd></dt><dd data-copy="fullscreen"></dd><dt><kbd>M</kbd></dt><dd data-copy="soundOn"></dd><dt><kbd>G</kbd></dt><dd data-copy="coordinates"></dd><dt><kbd>H</kbd></dt><dd data-copy="recent"></dd></dl>
+    <p class="muted" data-copy="gamepadHelp"></p>
   </dialog>
   <dialog id="menu-dialog" class="game-dialog" data-label="menu">
     <div class="dialog-head"><h2 data-copy="menu"></h2><button data-close data-label="close" class="close-button">×</button></div>
     <p id="rule" class="muted"></p>
-    <p class="muted"><span id="match-identity"></span> · <span id="location"></span></p>
-    <button class="primary" data-close data-copy="resume"></button>
-    <button id="new-game" data-copy="restart"></button>
-    <button id="resign" type="button" data-copy="resign"></button>
-    <button id="settings" type="button" data-copy="preferences"></button>
-    <button id="home" type="button" data-copy="leave"></button>
-    <div class="game-tools">
+    <div class="match-menu">
+      <button class="primary" data-close data-copy="resume" autofocus></button>
+      <button id="settings" type="button" data-open="preferences-dialog" data-copy="preferences"></button>
       <button data-open="help-dialog" data-copy="help" aria-keyshortcuts="?"></button>
+      <button id="new-game" data-copy="restart"></button>
+      <button id="resign" type="button" class="danger-button" data-copy="resign"></button>
+      <button id="home" type="button" data-open="leave-dialog" data-copy="leave"></button>
     </div>
   </dialog>
   <dialog id="preferences-dialog" class="game-dialog preferences-dialog" aria-labelledby="preferences-title">
@@ -446,6 +398,7 @@ export const template = `
       <div class="settings-group" id="settings-visual" role="tabpanel" aria-labelledby="tab-visual">
         <div class="setting-row"><label for="view" data-copy="boardView"></label><select id="view"><option value="3d" data-copy="rider"></option><option value="3d-high" data-copy="highView"></option><option value="2d" data-copy="overview"></option></select></div>
         <div class="setting-row"><label for="quality" data-copy="quality"></label><select id="quality"><option value="low" data-copy="low"></option><option value="high" data-copy="high" selected></option></select></div>
+        <div class="setting-row"><label for="ui-size" data-copy="uiSize"></label><select id="ui-size"><option value="standard" data-copy="uiStandard"></option><option value="large" data-copy="uiLarge"></option></select></div>
         <div class="setting-row"><label for="animation-speed" data-copy="animationSpeed">Tốc độ hiệu ứng</label><select id="animation-speed"><option value="normal" data-copy="normalAnimation"></option><option value="fast" data-copy="fast">Nhanh</option></select></div>
         <label class="toggle-row"><span data-copy="cameraShake">Rung camera</span><input id="camera-shake" type="checkbox" checked></label>
       </div>
@@ -460,18 +413,13 @@ export const template = `
   </dialog>
   <dialog id="shift-rules-dialog" class="game-dialog briefing-modal" aria-labelledby="shift-rules-title">
     <div class="dialog-head">
-      <div class="briefing-title-wrap">
-        <h2 id="shift-rules-title" class="briefing-title"></h2>
-        <span id="shift-rules-lore-tag" class="briefing-lore-tag"></span>
-      </div>
+      <h2 id="shift-rules-title" class="briefing-title"></h2>
       <button data-close data-label="close" type="button" class="close-button">×</button>
     </div>
-    <p id="shift-rules-lore" class="briefing-lore"></p>
     <div class="briefing-badges">
       <span id="shift-rules-badge-map" class="briefing-badge badge-map"></span>
       <span id="shift-rules-badge-timing" class="briefing-badge badge-timing"></span>
     </div>
-    <p id="shift-rules-map" class="sr-only" aria-hidden="true"></p>
     <div class="briefing-callout">
       <p id="shift-rules-effect" class="briefing-effect-text"></p>
     </div>
@@ -504,9 +452,10 @@ export const template = `
       <button id="result-undo" type="button" data-copy="undo"></button>
       <button id="result-leave" type="button" data-copy="leave"></button>
       <button id="rematch" class="primary" type="button" data-copy="rematch"></button>
+      <button id="challenge-full-match" class="primary" type="button" data-copy="challengeFullMatch" hidden></button>
     </div>
   </dialog>
-  <div id="loading" class="loading" role="status" hidden><span class="loading-piece" aria-hidden="true">${pieceSvg("n", "vermilion", "loading-piece-svg")}</span><p id="loading-label" data-copy="loading"></p><progress id="loading-progress" aria-labelledby="loading-label" max="3" value="0"></progress></div>
+  <div id="loading" class="loading" role="status" hidden>${brand}<p id="loading-label" data-copy="loading"></p><progress id="loading-progress" aria-labelledby="loading-label" max="3" value="0"></progress></div>
   <dialog id="leave-dialog" class="game-dialog" data-label="leaveTitle">
     <h2 data-copy="leaveTitle"></h2><p data-copy="leaveHint"></p>
     <div class="menu-actions"><button data-close data-copy="resume"></button><button id="leave" data-copy="leave"></button></div>

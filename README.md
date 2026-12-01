@@ -2,6 +2,8 @@
 
 Cờ vua 3D chủ đề SHIFT cho GitHub Game Off 2026. Chơi với bot, hai người cùng máy, hoặc online bằng mã phòng/ghép nhanh. Bàn Công viên hoặc Thư viện được chọn ngẫu nhiên.
 
+Chọn **Thử SHIFT** ở sảnh để tự tạo một va chạm và dùng quân vừa biến hình bắt Hậu trong hai nước. Thử thách không giới hạn thời gian và có thể chơi lại. Xem [hồ sơ Game Off 2026](docs/GAME-OFF.md) để dựng bản chơi trên itch.io.
+
 ```sh
 npm ci
 npm run build
@@ -32,7 +34,7 @@ Bản production hỗ trợ cài như ứng dụng web và chơi local hoặc v�
 
 [Hướng dẫn backend/VPS](docs/backend.md): Docker Compose + Caddy HTTPS, SQLite volume, sao lưu, giao thức và giới hạn vận hành. Backend được kiểm tra local; DNS/TLS và image Docker cần kiểm chứng khi đưa lên VPS.
 
-Frontend tĩnh nằm trong `dist/`. Nén **nội dung** thư mục để `index.html` ở gốc ZIP khi upload itch.io. Bot và chơi chung máy chạy độc lập; online cần backend. Khi frontend khác domain, cấu hình `VITE_SERVER_URL` khi build và `ALLOWED_ORIGINS` ở server. Quyền fullscreen phụ thuộc trình duyệt/iframe.
+Chạy `npm run build:itch` để dựng bản HTML5 tại `output/game-off/html5`. Nén **nội dung** thư mục để `index.html` ở gốc ZIP khi upload itch.io. Thử SHIFT, bot và chơi chung máy chạy ngay trong trình duyệt. Bản itch.io hiện chế độ Online khi build có `VITE_SERVER_URL`. Khi frontend khác domain, thêm origin vào `ALLOWED_ORIGINS` ở server. Quyền fullscreen phụ thuộc trình duyệt và iframe.
 
 ## Kiểm tra
 

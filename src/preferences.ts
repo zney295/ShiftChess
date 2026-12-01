@@ -17,7 +17,7 @@ const defaults = {
   theme: "random",
   language: "en",
   boardView: "3d",
-  prologueSeen: false,
+  uiSize: "standard",
 } as const;
 export type Preferences = {
   muted: boolean;
@@ -34,7 +34,7 @@ export type Preferences = {
   theme: "random" | "park" | "library";
   language: Locale;
   boardView: "3d" | "3d-high" | "2d";
-  prologueSeen: boolean;
+  uiSize: "standard" | "large";
 };
 export function loadPreferences(): Preferences {
   const result: Preferences = { ...defaults };
@@ -47,7 +47,7 @@ export function loadPreferences(): Preferences {
       if (typeof saved[key] === "number" && Number.isFinite(saved[key]))
         result[key] = Math.round(Math.min(100, Math.max(0, saved[key])));
     }
-    for (const key of ["muted", "lobbySound", "shake", "hints", "autoQueen", "localFlip", "prologueSeen"] as const) {
+    for (const key of ["muted", "lobbySound", "shake", "hints", "autoQueen", "localFlip"] as const) {
       if (typeof saved[key] === "boolean") result[key] = saved[key];
     }
     if (saved.quality === "low" || saved.quality === "high") result.quality = saved.quality;
@@ -55,6 +55,7 @@ export function loadPreferences(): Preferences {
     if (["random", "park", "library"].includes(saved.theme)) result.theme = saved.theme;
     if (saved.language === "vi" || saved.language === "en") result.language = saved.language;
     if (saved.boardView === "2d" || saved.boardView === "3d-high") result.boardView = saved.boardView;
+    if (saved.uiSize === "large") result.uiSize = saved.uiSize;
   } catch { }
   return result;
 }
@@ -78,6 +79,15 @@ export function bindPreferenceControls(preferences: Preferences, audio: GameAudi
   select("view").onchange = () => {
     preferences.boardView = select("view").value as Preferences["boardView"];
     hooks.viewChanged();
+    savePreferences(preferences);
+  };
+
+  const uiSize = select("ui-size");
+  uiSize.value = preferences.uiSize;
+  document.documentElement.dataset.uiSize = preferences.uiSize;
+  uiSize.onchange = () => {
+    preferences.uiSize = uiSize.value === "large" ? "large" : "standard";
+    document.documentElement.dataset.uiSize = preferences.uiSize;
     savePreferences(preferences);
   };
 

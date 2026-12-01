@@ -4,12 +4,25 @@ import { clickMove } from "./board";
 test("bot answers, result offers rematch, and setup fits a small screen", async ({
   page,
 }) => {
+  await page.addInitScript(() => {
+    const requestFullscreen = Element.prototype.requestFullscreen;
+    Element.prototype.requestFullscreen = function (options) {
+      const resize = requestFullscreen.call(this, options);
+      const confirm = new Promise<void>((resolve) =>
+        document.addEventListener("release-test-fullscreen", () => resolve(), { once: true }),
+      );
+      return Promise.all([resize, confirm]).then(() => {});
+    };
+  });
   await page.setViewportSize({ width: 320, height: 480 });
   await page.goto("/");
   await page.locator("#start").click();
   await page.locator("#difficulty").selectOption("easy");
   await page.locator("#start-bot").click();
   await page.locator("#accept-shift").click();
+  await expect(page.locator("#briefing-status")).toHaveText("Entering fullscreen…");
+  await expect(page.locator("#piece")).toBeDisabled();
+  await page.evaluate(() => document.dispatchEvent(new Event("release-test-fullscreen")));
   await expect(page.locator("#play-screen")).toBeVisible();
   await expect(page.locator("#piece")).toBeEnabled();
   await clickMove(page, "e2", "e4");
@@ -28,6 +41,11 @@ test("two browsers confirm SHIFT, reconnect, spectate, and rematch", async ({
   const contextA = await browser.newContext({ reducedMotion: "reduce" }),
     contextB = await browser.newContext({ reducedMotion: "reduce" }),
     contextC = await browser.newContext({ reducedMotion: "reduce" });
+  for (const context of [contextA, contextB, contextC]) {
+    await context.addInitScript(() => {
+      localStorage.setItem("shiftchess-preferences", JSON.stringify({ quality: "low" }));
+    });
+  }
   const a = await contextA.newPage(),
     b = await contextB.newPage();
   const errors: string[] = [];
@@ -84,9 +102,9 @@ test("two browsers confirm SHIFT, reconnect, spectate, and rematch", async ({
     await expect(viewer.locator("#piece")).toBeDisabled();
     await a.locator("#menu").click();
     await a.locator("#resign").click();
-    await expect(a.locator("#result-dialog")).toBeVisible();
-    await expect(b.locator("#result-dialog")).toBeVisible();
-    await expect(viewer.locator("#result-dialog")).toBeVisible();
+    for (const page of [a, b, viewer]) {
+      await expect(page.locator("#result-dialog")).toBeVisible({ timeout: 15000 });
+    }
     await expect(viewer.locator("#rematch")).toBeHidden();
     await a.locator("#rematch").click();
     await b.locator("#rematch").click();

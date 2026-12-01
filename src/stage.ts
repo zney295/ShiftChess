@@ -1,29 +1,40 @@
 import * as T from "three";
-import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import type { Color, Move, Piece, PieceSymbol, Square } from "chess.js";
 import {
   box,
+  contactShadowSize,
   furniture,
+  illuminate,
   mesh,
   pieceModel,
+  satin,
   softContactTexture,
-  tabletopSize,
-  woodGrainTexture,
+  studioEnvironment,
+  worldBackdrop,
   type Setting,
 } from "./models";
 import { movesShiftPair, type Shift } from "./rules";
 import { StageCamera, type CameraShot } from "./stage-camera";
 import {
+  boardTileTextures,
   flatPieceMaterial,
   glowDiscTexture,
+  impactFlashTexture,
   moveDotTexture,
   shiftPortalTexture,
+  shockwaveRingTexture,
+  softSmokeTexture,
   sparkGeometry,
 } from "./stage-textures";
 export type { CameraShot } from "./stage-camera";
 
 const alphabet = "abcdefgh";
+const shiftColors = ["#f97316", "#7c3aed"] as const;
 const boardHeight = 0.004;
+const captureHoldMs = 45;
+const touchSlop = 12;
+const touchTargetMargin = 0.16;
 const squareAt = (x: number, z: number) => (alphabet[x] + (8 - z)) as Square;
 const point = (s: Square) =>
   new T.Vector3(alphabet.indexOf(s[0]) - 3.5, boardHeight, 4.5 - Number(s[1]));
@@ -52,10 +63,14 @@ function pillarGradientTexture() {
 
 type Board = (({ square: Square } & Piece) | null)[][];
 type PieceMesh = T.Group & { userData: Piece & { square: Square; restScale?: T.Vector3; symbol?: T.Sprite } };
-type Drag = {
+type BoardPress = {
   id: number;
   x: number;
   y: number;
+};
+const pressAt = (event: PointerEvent): BoardPress => ({ id: event.pointerId, x: event.clientX, y: event.clientY });
+const pressDistance = (press: BoardPress, event: PointerEvent) => Math.hypot(event.clientX - press.x, event.clientY - press.y);
+type Drag = BoardPress & {
   piece: PieceMesh;
   active: boolean;
   wasSelected: boolean;
@@ -72,14 +87,13 @@ type AppliedShift = { event: Shift; pairs: ReadonlySet<number> };
 
 export class Stage {
   readonly canvas: HTMLCanvasElement;
-  private readonly seats: Record<Color, HTMLElement>;
-  private readonly seatPoint = new T.Vector3();
   private readonly renderer: T.WebGLRenderer;
+  private readonly environment: T.WebGLRenderTarget;
   private readonly scene = new T.Scene();
   private readonly rig = new StageCamera();
-  private readonly light = new T.DirectionalLight("#ffe8c2", 2.35);
-  private readonly sky = new T.HemisphereLight("#c8daf0", "#3a2e26", 0.85);
-  private readonly rim = new T.DirectionalLight("#9fb8d8", 1.6);
+  private readonly light = new T.DirectionalLight();
+  private readonly sky = new T.HemisphereLight();
+  private readonly rim = new T.DirectionalLight();
   private readonly meshes = new Map<Square, PieceMesh>();
   private readonly pieceLayer = new T.Group();
   private readonly flatPieces = new T.Group();
@@ -107,7 +121,7 @@ export class Stage {
   private readonly selectionRing = new T.Mesh(
     new T.RingGeometry(0.625, 0.672, 4, 1, Math.PI / 4),
     new T.MeshBasicMaterial({
-      color: "#c6532c",
+      color: "#14b8a6",
       transparent: true,
       opacity: 0.96,
       depthWrite: false,
@@ -127,7 +141,7 @@ export class Stage {
     side: T.DoubleSide,
   });
   private readonly captureMaterial = new T.MeshBasicMaterial({
-    color: "#be3a3a",
+    color: "#e11d48",
     transparent: true,
     opacity: 0.98,
     toneMapped: false,
@@ -140,7 +154,7 @@ export class Stage {
   >();
   private readonly links = new T.Group();
   private readonly labels = { w: new T.Group(), b: new T.Group() };
-  private linkKey = "";
+  private linkKey?: string;
   private pendingShift: Shift | null = null;
   private recentShift?: AppliedShift;
   private shifting = false;
@@ -150,6 +164,7 @@ export class Stage {
   private readonly groundPlane = new T.Plane(new T.Vector3(0, 1, 0), -boardHeight);
   private readonly dragPlane = new T.Plane(new T.Vector3(0, 1, 0), -0.34);
   private drag?: Drag;
+  private touchTap?: BoardPress & { square: Square };
   private dropped?: { from: Square; to: Square };
   private selected?: Square;
   private checked?: Square;
@@ -159,143 +174,128 @@ export class Stage {
   private scenery?: T.Group;
   private setting?: Setting;
   private overhead = false;
+  private touchControls = false;
   private presentation = false;
   private speed: "normal" | "fast" = "normal";
   private cameraShake = true;
   private showHints = true;
-  private hudTop = 0;
   private viewportHeight = 720;
   private readonly tiles: T.InstancedMesh[] = [];
   private readonly tileMatrix = new T.Matrix4();
   private readonly effects = new T.Group();
   private readonly shiftTrails = new T.Group();
-  private readonly particleGeometry = new T.IcosahedronGeometry(0.055, 0);
+  private readonly particleGeometry = new T.IcosahedronGeometry(0.044, 0);
   private readonly sparkGeometry = sparkGeometry();
-  private readonly chipGeometry = new T.TetrahedronGeometry(0.086);
-  private readonly pulseBeadGeometry = new T.SphereGeometry(0.052, 12, 10);
-  private readonly arrowHeadGeometry = new T.ConeGeometry(0.078, 0.21, 16);
-  private readonly effectMaterials = ["#f0a238", "#c6532c", "#287356", "#f5e6cc"].map(color =>
+  private readonly chipGeometry = new T.TetrahedronGeometry(0.068);
+  private readonly pulseBeadGeometry = new T.SphereGeometry(0.042, 12, 10);
+  private readonly arrowHeadGeometry = new T.ConeGeometry(0.072, 0.21, 4).scale(1.15, 1, 0.52);
+  private readonly shockwaveGeometry = new T.PlaneGeometry(1.15, 1.15);
+  private readonly effectMaterials = ["#f97316", "#e11d48", "#8b5cf6", "#fff8ec", "#14b8a6"].map(color =>
     new T.MeshBasicMaterial({ color, side: T.DoubleSide, depthWrite: false, toneMapped: false }));
-  private readonly haloMaterials = ["#ffbe5c", "#349e76"].map(color =>
+  private readonly smokeMap = softSmokeTexture();
+  private readonly flashMap = impactFlashTexture();
+  private readonly shockwaveMap = shockwaveRingTexture();
+  private readonly haloMaterials = shiftColors.map(color =>
     new T.SpriteMaterial({
       map: glowDiscTexture(),
       color,
       transparent: true,
-      opacity: 0.56,
+      opacity: 0.48,
       blending: T.AdditiveBlending,
-      depthTest: false,
       depthWrite: false,
       toneMapped: false,
     }));
-  private particles: { object: T.Mesh; velocity: T.Vector3; born: number; life: number }[] = [];
+  private particles: {
+    object: T.Object3D;
+    velocity: T.Vector3;
+    born: number;
+    life: number;
+    disposeMaterial?: boolean;
+  }[] = [];
   private shiftPulses: { bead: T.Mesh; halo: T.Sprite; curve: T.QuadraticBezierCurve3; phase: number }[] = [];
   private selectedAt = 0;
   private shakeUntil = 0;
   private shakeDuration = 180;
   private shakeIntensity = 0.065;
+  private shakeDir?: [number, number];
   private lastTick = 0;
   private readonly motes = new T.Points(
     new T.BufferGeometry().setAttribute("position", new T.Float32BufferAttribute(
-      Array.from({ length: 48 }, (_, index) => [
+      Array.from({ length: 22 }, (_, index) => [
         Math.sin(index * 2.399) * (4.0 + index % 4 * 0.85),
         0.45 + index % 7 * 0.42,
         Math.cos(index * 2.399) * (4.0 + index % 4 * 0.85),
       ]).flat(), 3)),
-    new T.PointsMaterial({ color: "#e5a64e", size: 0.058, transparent: true, opacity: 0.56, depthWrite: false }),
+    new T.PointsMaterial({ color: "#bca171", size: 0.048, transparent: true, opacity: 0.28, depthWrite: false }),
   );
   private readonly markGeometry = new T.PlaneGeometry(1, 1);
   private readonly moveMarker = new T.MeshBasicMaterial({
-    color: "#d88c28",
+    color: "#4a92a7",
     transparent: true,
     opacity: 0.34,
     depthWrite: false,
     side: T.DoubleSide,
   });
-  private readonly shiftMarkers = [
+  private readonly shiftMarkers = shiftColors.map(color =>
     new T.MeshBasicMaterial({
-      color: "#c6532c",
+      color,
       transparent: true,
       opacity: 0.34,
       depthWrite: false,
       side: T.DoubleSide,
     }),
-    new T.MeshBasicMaterial({
-      color: "#287356",
-      transparent: true,
-      opacity: 0.34,
-      depthWrite: false,
-      side: T.DoubleSide,
-    }),
-  ];
+  );
   private readonly zoneMarker = new T.MeshBasicMaterial({
-    color: "#d88c28",
+    color: "#f59a42",
     transparent: true,
     opacity: 0.22,
     depthWrite: false,
     side: T.DoubleSide,
   });
   private readonly checkMarker = new T.MeshBasicMaterial({
-    color: "#be3a3a",
+    color: "#e11d48",
     transparent: true,
     opacity: 0.65,
     depthWrite: false,
     side: T.DoubleSide,
   });
   private readonly checkRipple = new T.Mesh(this.captureGeometry, new T.MeshBasicMaterial({
-    color: "#d94e4e", transparent: true, depthWrite: false, toneMapped: false,
+    color: "#ff9f1c", transparent: true, depthWrite: false, toneMapped: false,
   }));
-  private readonly linkMaterials = [
+  private readonly alarmAmber = new T.Color("#ff9f1c");
+  private readonly alarmCoral = new T.Color("#e11d48");
+  private readonly linkMaterials = shiftColors.map(color =>
     new T.MeshBasicMaterial({
-      color: "#e06438",
+      color,
       transparent: true,
-      opacity: 0.94,
-      depthTest: false,
+      opacity: 0.92,
+      depthTest: true,
       depthWrite: false,
       side: T.DoubleSide,
       toneMapped: false,
     }),
+  );
+  private readonly linkAuraMaterials = shiftColors.map(color =>
     new T.MeshBasicMaterial({
-      color: "#2f8a67",
+      color,
       transparent: true,
-      opacity: 0.94,
-      depthTest: false,
-      depthWrite: false,
-      side: T.DoubleSide,
-      toneMapped: false,
-    }),
-  ];
-  private readonly linkAuraMaterials = [
-    new T.MeshBasicMaterial({
-      color: "#ffa95e",
-      transparent: true,
-      opacity: 0.28,
+      opacity: 0.24,
       blending: T.AdditiveBlending,
-      depthTest: false,
+      depthTest: true,
       depthWrite: false,
       side: T.DoubleSide,
       toneMapped: false,
     }),
-    new T.MeshBasicMaterial({
-      color: "#5ed4a5",
-      transparent: true,
-      opacity: 0.28,
-      blending: T.AdditiveBlending,
-      depthTest: false,
-      depthWrite: false,
-      side: T.DoubleSide,
-      toneMapped: false,
-    }),
-  ];
+  );
   private readonly portalMap = shiftPortalTexture();
   private readonly glowMap = glowDiscTexture();
   private readonly shiftEffects = this.shiftMarkers.map(({ color }) => {
-    const geometry = new T.PlaneGeometry(1.26, 1.26);
+    const geometry = new T.PlaneGeometry(1.16, 1.16);
     const material = new T.MeshBasicMaterial({
       color,
       map: this.portalMap,
       transparent: true,
-      blending: T.AdditiveBlending,
-      depthTest: false,
+      depthTest: true,
       depthWrite: false,
       side: T.DoubleSide,
       toneMapped: false,
@@ -308,10 +308,7 @@ export class Stage {
     });
     return rings;
   });
-  private readonly underGlows = [
-    "#ff9648",
-    "#3cc28f",
-  ].map((color) => {
+  private readonly underGlows = shiftColors.map((color) => {
     const geometry = new T.PlaneGeometry(1.28, 1.28);
     const material = new T.MeshBasicMaterial({
       color,
@@ -331,10 +328,7 @@ export class Stage {
     return discs;
   });
   private readonly pillarGeometry = new T.CylinderGeometry(0.38, 0.47, 1.85, 24, 1, true).translate(0, 0.925, 0);
-  private readonly shiftPillars = [
-    "#ff9c50",
-    "#44c995",
-  ].map((color) => {
+  private readonly shiftPillars = shiftColors.map((color) => {
     const material = new T.MeshBasicMaterial({
       color,
        alphaMap: pillarGradientTexture(),
@@ -355,25 +349,22 @@ export class Stage {
     });
     return beams;
   });
-  private readonly tileMaterials = [
-    new T.MeshStandardMaterial({ roughness: 0.50 }),
-    new T.MeshStandardMaterial({ roughness: 0.54 }),
-  ];
+  private readonly tileMaterials = [satin("#ffffff", 0.68, 0.02), satin("#ffffff", 0.68, 0.02)].map((surface) => {
+    surface.fog = false;
+    return surface;
+  });
   private readonly badgeGeometry = new T.PlaneGeometry(1, 1);
-  private readonly pairBadges = [this.pairBadge("A", "#c6532c"), this.pairBadge("B", "#287356")];
+  private readonly pairBadges = [this.pairBadge("A", "#a83708"), this.pairBadge("B", "#6d28d9")];
   private arrival?: Animation;
   private tween?: Tween;
   private side: Color = "w";
   private facingAngle?: number;
+  private rotateVersion = 0;
   private needsRender = true;
   private readonly motion = matchMedia("(prefers-reduced-motion: reduce)");
   onSquare?: (square: Square, keepSelected?: boolean) => void;
 
   constructor(host: HTMLElement) {
-    this.seats = {
-      w: document.getElementById("white-player")!,
-      b: document.getElementById("black-player")!,
-    };
     this.renderer = new T.WebGLRenderer({
       antialias: true,
       alpha: true,
@@ -383,14 +374,9 @@ export class Stage {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = T.PCFShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
-    this.renderer.toneMapping = T.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.94;
-    const studio = new RoomEnvironment();
-    const reflections = new T.PMREMGenerator(this.renderer);
-    this.scene.environment = reflections.fromScene(studio, 0.06).texture;
-    this.scene.environmentIntensity = 0.25;
-    reflections.dispose();
-    studio.dispose();
+    this.renderer.toneMapping = T.NeutralToneMapping;
+    this.renderer.toneMappingExposure = 1;
+    this.environment = studioEnvironment(this.renderer, this.scene);
     this.canvas = this.renderer.domElement;
     this.effects.add(this.shiftTrails);
     host.append(this.canvas);
@@ -408,8 +394,6 @@ export class Stage {
     this.checkRipple.rotation.x = -Math.PI / 2;
     this.checkRipple.visible = false;
     this.scene.add(this.hoverMarker, this.selectionRing, this.checkRipple, this.dots);
-    this.light.position.set(-4.5, 11.8, 5.4);
-    this.rim.position.set(4.5, 5, -5.4);
     this.light.castShadow = true;
     this.light.shadow.mapSize.set(1024, 1024);
     Object.assign(this.light.shadow.camera, {
@@ -423,12 +407,10 @@ export class Stage {
     this.light.shadow.radius = 2.0;
     this.light.shadow.normalBias = 0.014;
     this.light.shadow.bias = -0.00017;
-    const base = box(8.02, 0.08, 8.02, new T.MeshStandardMaterial({
-      color: "#332014", roughness: 0.62,
-    }), 0, -0.052, 0);
+    const base = box(8.02, 0.08, 8.02, satin("#2b3e54"), 0, -0.052, 0);
     base.castShadow = false;
     this.scene.add(base);
-    const tileGeometry = new T.BoxGeometry(0.984, 0.08, 0.984);
+    const tileGeometry = new RoundedBoxGeometry(0.987, 0.084, 0.987, 2, 0.033);
     const tiles = this.tileMaterials.map((surface) => {
       const tile = new T.InstancedMesh(tileGeometry, surface, 32);
       tile.receiveShadow = true;
@@ -441,7 +423,7 @@ export class Stage {
       for (let x = 0; x < 8; x++) {
         tiles[(x + z) % 2].setMatrixAt(
           z * 4 + Math.floor(x / 2),
-          matrix.makeTranslation(x - 3.5, -0.04, z - 3.5),
+          matrix.makeTranslation(x - 3.5, -0.042, z - 3.5),
         );
         const marker = mesh(
           this.markGeometry,
@@ -465,11 +447,16 @@ export class Stage {
         this.label(String(8 - i), 4.12, i - 3.5, Math.PI),
       );
     }
+    // Let pointer events own the board gesture so a native drag cannot consume the next tap.
+    this.canvas.addEventListener("touchstart", (event) => {
+      if (this.inputEnabled && event.cancelable) event.preventDefault();
+    }, { passive: false });
     this.canvas.addEventListener("pointerdown", (event) => this.press(event));
     this.canvas.addEventListener("pointermove", (event) => this.pointAt(event));
     this.canvas.addEventListener("pointerup", (event) => this.drop(event));
     const cancelPointer = (event: PointerEvent) => {
       if (event.pointerId === this.drag?.id) this.cancelDrag();
+      if (event.pointerId === this.touchTap?.id) this.cancelTouchTap();
     };
     this.canvas.addEventListener("pointercancel", cancelPointer);
     this.canvas.addEventListener("lostpointercapture", cancelPointer);
@@ -484,9 +471,9 @@ export class Stage {
       if (this.rig.camera.aspect !== w / h) {
         this.rig.camera.aspect = w / h;
         this.rig.camera.updateProjectionMatrix();
+        this.updateScenery();
       }
       this.viewportHeight = h;
-      this.hudTop = h <= 540 && w >= 560 ? 48 : w <= 860 ? 92 : 76;
       this.needsRender = true;
     };
     const observer = new ResizeObserver(layout);
@@ -508,23 +495,27 @@ export class Stage {
   }
 
   private press(event: PointerEvent) {
-    if (!this.inputEnabled || this.drag || event.button !== 0) return;
+    const touch = event.pointerType === "touch";
+    if (!this.inputEnabled || this.drag || this.touchTap || event.button !== 0 || (touch && !event.isPrimary)) return;
     this.dropped = undefined;
     this.finishArrival();
     this.scene.updateMatrixWorld(true);
     this.aimPointer(event);
-    const square = this.pickSquare();
-    const piece = square ? this.meshes.get(square) : undefined;
+    const square = this.pickSquare(touch);
+    if (!square) return;
+    const piece = this.meshes.get(square);
     if (!piece || piece.userData.color !== this.activeSide) {
-      if (square) this.onSquare?.(square);
+      if (!touch) this.onSquare?.(square);
+      else if (this.legalTargets.has(square)) {
+        this.touchTap = { ...pressAt(event), square };
+        this.canvas.setPointerCapture(event.pointerId);
+      }
       return;
     }
     const wasSelected = square === this.selected;
-    this.onSquare?.(square!, true);
+    if (!touch) this.onSquare?.(square, true);
     this.drag = {
-      id: event.pointerId,
-      x: event.clientX,
-      y: event.clientY,
+      ...pressAt(event),
       piece,
       active: false,
       wasSelected,
@@ -536,19 +527,23 @@ export class Stage {
 
   private pointAt(event: PointerEvent) {
     if (!this.inputEnabled) return;
+    const tap = this.touchTap;
+    if (tap) {
+      if (tap.id === event.pointerId && pressDistance(tap, event) >= touchSlop) this.cancelTouchTap();
+      return;
+    }
     const drag = this.drag;
     if (drag && drag.id !== event.pointerId) return;
+    const touch = event.pointerType === "touch";
     this.aimPointer(event);
-    if (drag && !drag.active && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) >= 7) {
+    if (drag && !drag.active && pressDistance(drag, event) >= (touch ? touchSlop : 7)) {
       drag.active = true;
       this.clearHover();
       this.onSquare?.(drag.piece.userData.square, true);
       this.canvas.style.cursor = "grabbing";
     }
     if (drag?.active) {
-      const target = this.floorSquare();
-      const legal = target && this.legalTargets.has(target) ? target : undefined;
-      this.showHover(legal);
+      this.showHover(this.legalDrop(this.floorSquare(), touch));
       const { position, rotation } = drag.piece;
       if (this.raycaster.ray.intersectPlane(this.dragPlane, this.hitPoint) && !position.equals(this.hitPoint)) {
         const now = performance.now();
@@ -566,7 +561,7 @@ export class Stage {
       }
       return;
     }
-    if (event.pointerType === "touch") return;
+    if (touch) return;
     const square = this.pickSquare();
     const piece = square && this.meshes.get(square);
     const movable = piece && piece.userData.color === this.activeSide;
@@ -576,21 +571,34 @@ export class Stage {
   }
 
   private drop(event: PointerEvent) {
+    const tap = this.touchTap;
+    if (tap?.id === event.pointerId) {
+      this.cancelTouchTap();
+      if (pressDistance(tap, event) < touchSlop && this.legalTargets.has(tap.square)) this.onSquare?.(tap.square);
+      return;
+    }
     const drag = this.drag;
     if (!drag || drag.id !== event.pointerId) return;
+    const touch = event.pointerType === "touch";
     this.aimPointer(event);
-    const tile = this.floorSquare();
     if (drag.active) {
+      const tile = this.legalDrop(this.floorSquare(), touch);
       const from = drag.piece.userData.square;
       this.cancelDrag();
-      if (tile && this.legalTargets.has(tile)) {
+      if (tile) {
         this.dropped = { from, to: tile };
         this.onSquare?.(tile);
       }
       return;
     }
     this.cancelDrag();
-    if (drag.wasSelected) this.onSquare?.(drag.piece.userData.square);
+    if (touch ? pressDistance(drag, event) < touchSlop : drag.wasSelected) this.onSquare?.(drag.piece.userData.square);
+  }
+
+  private cancelTouchTap() {
+    const tap = this.touchTap;
+    this.touchTap = undefined;
+    if (tap && this.canvas.hasPointerCapture(tap.id)) this.canvas.releasePointerCapture(tap.id);
   }
 
   private cancelDrag() {
@@ -605,10 +613,29 @@ export class Stage {
     if (this.canvas.hasPointerCapture(drag.id)) this.canvas.releasePointerCapture(drag.id);
   }
 
-  private pickSquare() {
+  private pickSquare(touch = false) {
     const floor = this.floorSquare();
-    return this.overhead || floor && this.selected && this.legalTargets.has(floor)
-      ? floor : this.hitPiece() ?? floor;
+    if (floor && this.selected && this.legalTargets.has(floor)) return floor;
+    const piece = this.overhead ? undefined : this.hitPiece();
+    if (!touch || piece) return piece ?? floor;
+    return this.legalDrop(floor, true) ?? floor;
+  }
+
+  private legalDrop(floor: Square | undefined, touch: boolean) {
+    if (floor && this.legalTargets.has(floor)) return floor;
+    if (!touch || !floor || this.meshes.has(floor)) return;
+    const contact = this.raycaster.ray.intersectPlane(this.groundPlane, this.hitPoint);
+    if (!contact) return;
+    // Only forgive a near miss on an empty square when exactly one destination is close.
+    const reach = 0.5 + touchTargetMargin;
+    let target: Square | undefined;
+    for (const square of this.legalTargets) {
+      const center = point(square);
+      if (Math.abs(contact.x - center.x) > reach || Math.abs(contact.z - center.z) > reach) continue;
+      if (target) return;
+      target = square;
+    }
+    return target;
   }
 
   private floorSquare() {
@@ -648,10 +675,14 @@ export class Stage {
       const canvas = document.createElement("canvas");
       canvas.width = canvas.height = 64;
       const c = canvas.getContext("2d", { willReadFrequently: true })!;
-      c.font = "700 42px system-ui";
+      c.font = "900 43px Nunito, system-ui";
       c.textAlign = "center";
       c.textBaseline = "middle";
-      c.fillStyle = "#efe3cd";
+      c.lineJoin = "round";
+      c.lineWidth = 5;
+      c.strokeStyle = "#15162d";
+      c.strokeText(value, 32, 33);
+      c.fillStyle = "#fff9eb";
       c.fillText(value, 32, 33);
       const texture = new T.CanvasTexture(canvas);
       texture.colorSpace = T.SRGBColorSpace;
@@ -673,66 +704,19 @@ export class Stage {
     canvas.width = canvas.height = 128;
     const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
 
-    // Sleek 4-corner L-brackets leaving wood grain & piece pedestal unobstructed
-    const pad = 9;
-    const far = 128 - pad;
-    const arm = 24;
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 5.5;
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    for (const [cx, cy, sx, sy] of [
-      [pad, pad, 1, 1],
-      [far, pad, -1, 1],
-      [pad, far, 1, -1],
-      [far, far, -1, -1],
-    ] as const) {
-      if (cx === far && cy === pad) continue; // Reserved for compact letter pin
-      ctx.beginPath();
-      ctx.moveTo(cx + sx * arm, cy);
-      ctx.lineTo(cx, cy);
-      ctx.lineTo(cx, cy + sy * arm);
-      ctx.stroke();
-    }
-
-    // Subtle inner corner precision hairlines
-    ctx.lineWidth = 2;
-    ctx.globalAlpha = 0.55;
-    const inPad = 16;
-    const inFar = 128 - inPad;
-    const inArm = 12;
-    for (const [cx, cy, sx, sy] of [
-      [inPad, inPad, 1, 1],
-      [inPad, inFar, 1, -1],
-      [inFar, inFar, -1, -1],
-    ] as const) {
-      ctx.beginPath();
-      ctx.moveTo(cx + sx * inArm, cy);
-      ctx.lineTo(cx, cy);
-      ctx.lineTo(cx, cy + sy * inArm);
-      ctx.stroke();
-    }
-    ctx.globalAlpha = 1;
-
-    // Compact circular corner tag at top-right
-    const pinX = 104;
-    const pinY = 24;
-    const pinR = 15;
-    ctx.fillStyle = "#fffaf3";
+    ctx.fillStyle = "#ffffff";
     ctx.beginPath();
-    ctx.arc(pinX, pinY, pinR + 2.2, 0, Math.PI * 2);
+    ctx.roundRect(83, 13, 42, 42, 12);
     ctx.fill();
-
     ctx.fillStyle = color;
     ctx.beginPath();
-    ctx.arc(pinX, pinY, pinR, 0, Math.PI * 2);
+    ctx.roundRect(85, 15, 38, 38, 10);
     ctx.fill();
-
-    ctx.fillStyle = "#fffaf3";
-    ctx.font = "800 19px Inter, system-ui, sans-serif";
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "850 26px Nunito, system-ui, sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(letter, pinX, pinY + 0.5);
+    ctx.fillText(letter, 104, 34);
 
     const map = new T.CanvasTexture(canvas);
     map.colorSpace = T.SRGBColorSpace;
@@ -771,42 +755,12 @@ export class Stage {
     this.scenery = scenery;
     this.updateScenery();
     this.scene.add(this.room);
-    const [lightWood, darkWood] = setting === "park"
-      ? [
-          woodGrainTexture("#e9d5b3", "#bfa072", "#ad8b5b"),
-          woodGrainTexture("#73492e", "#462917", "#361e10"),
-        ]
-      : [
-          woodGrainTexture("#e6d0ac", "#bc9b6d", "#aa8757"),
-          woodGrainTexture("#70462c", "#442816", "#341d0f"),
-        ];
-    this.tileMaterials[0].color.set("#ffffff");
-    this.tileMaterials[0].map = lightWood;
-    this.tileMaterials[0].needsUpdate = true;
-    this.tileMaterials[1].color.set("#ffffff");
-    this.tileMaterials[1].map = darkWood;
-    this.tileMaterials[1].needsUpdate = true;
-    if (setting === "library") {
-      this.light.color.set("#ffefd6");
-      this.light.intensity = 1.86;
-      this.light.position.set(5.6, 8.8, 5.6);
-      this.rim.color.set("#dde6f0");
-      this.rim.intensity = 0.56;
-      this.rim.position.set(-6.2, 5.4, -5.8);
-      this.sky.color.set("#f5ead8");
-      this.sky.groundColor.set("#3d2a1d");
-      this.sky.intensity = this.rig.shot ? 0.48 : 0.54;
-    } else {
-      this.light.color.set("#fff2dc");
-      this.light.intensity = 1.92;
-      this.light.position.set(-5.2, 9.2, 5.6);
-      this.rim.color.set("#dfeadb");
-      this.rim.intensity = 0.58;
-      this.rim.position.set(5.2, 5.0, -5.4);
-      this.sky.color.set("#f4efe2");
-      this.sky.groundColor.set("#49543f");
-      this.sky.intensity = this.rig.shot ? 0.50 : 0.58;
-    }
+    const tiles = boardTileTextures(setting);
+    this.tileMaterials.forEach((tile, i) => {
+      tile.map = tiles[i];
+      tile.needsUpdate = true;
+    });
+    illuminate(setting, this.light, this.sky, this.rim);
     this.invalidateShadows();
   }
 
@@ -820,34 +774,30 @@ export class Stage {
   }
 
   private updateScenery() {
-    if (this.scenery) this.scenery.visible = !this.presentation;
-    if (this.presentation) {
-      this.scene.background = null;
-      this.scene.fog = null;
-    } else {
-      const bg = this.setting === "park" ? "#dad1bf" : "#cbbba4";
-      this.scene.background = new T.Color(bg);
-      this.scene.fog = new T.Fog(bg, 16.8, 36);
-    }
+    if (!this.setting) return;
+    if (this.scenery) this.scenery.visible = !this.presentation || this.rig.camera.aspect >= 1.1;
+    this.scene.background = worldBackdrop(this.setting);
+    this.scene.fog = new T.Fog(this.setting === "park" ? "#cbdedb" : "#d9c8b5", 19, 40);
   }
 
   suspend() {
     this.cancelAnimations();
     this.setInteraction(false);
     this.renderer.setAnimationLoop(null);
+    this.scene.environment = null;
+    this.environment.dispose();
     this.canvas.hidden = true;
   }
 
   setShot(shot?: CameraShot) {
     this.rig.setShot(shot);
-    const baseSky = this.setting === "park" ? 0.58 : 0.54;
-    this.sky.intensity = shot ? baseSky * 0.88 : baseSky;
     this.invalidateShadows();
   }
 
   preferences(options: { speed?: "normal" | "fast"; cameraShake?: boolean; showHints?: boolean }) {
     this.speed = options.speed ?? this.speed;
     this.cameraShake = options.cameraShake ?? this.cameraShake;
+    if (!this.cameraShake) this.shakeUntil = 0;
     this.showHints = options.showHints ?? this.showHints;
     this.dots.visible = this.showHints;
     this.needsRender = true;
@@ -970,6 +920,7 @@ export class Stage {
     const recent = showRecent ? this.recentShift : undefined;
     const displayed = shift ?? recent?.event;
     const pairs = shift ? undefined : recent?.pairs;
+    this.colorShift(displayed?.effect);
     if (!showRecent) this.recentShift = undefined;
     const zoneSet = new Set(displayed ? [] : zoneSquares);
     this.legalTargets.clear();
@@ -987,6 +938,7 @@ export class Stage {
       }
       dot.visible = true;
       dot.geometry = capture ? this.captureGeometry : this.dotGeometry;
+      dot.scale.setScalar(this.touchControls && !capture ? 1.45 : 1);
       dot.position.y = capture ? 0.045 : 0.022;
       dot.material = capture ? this.captureMaterial : this.dotMaterial;
     }
@@ -1011,20 +963,24 @@ export class Stage {
               : this.moveMarker;
       this.elevateTile(square, index >= 0 && Boolean(shift) ? 0.024 : 0);
     }
-    // Position ambient pending astrolabe portals & under-tile seam glows
+    // Keep the portal and its pair pin visible with reduced motion enabled.
     for (let pairIdx = 0; pairIdx < this.shiftEffects.length; pairIdx++) {
       const pair = shift?.pairs[pairIdx];
       const [ringA, ringB] = this.shiftEffects[pairIdx];
       const [glowA, glowB] = this.underGlows[pairIdx];
-      if (pair && !this.motion.matches) {
+      if (pair) {
         const pA = point(pair[0]);
         const pB = point(pair[1]);
-        ringA.position.copy(pA).setY(0.029);
-        ringB.position.copy(pB).setY(0.029);
+        ringA.position.copy(pA).setY(0.036);
+        ringB.position.copy(pB).setY(0.036);
+        ringA.rotation.z = ringB.rotation.z = 0;
+        ringA.scale.setScalar(0.95);
+        ringB.scale.setScalar(0.95);
         glowA.position.copy(pA).setY(0.008);
         glowB.position.copy(pB).setY(0.008);
         ringA.visible = ringB.visible = true;
-        glowA.visible = glowB.visible = true;
+        ringA.material.opacity = ringB.material.opacity = 0.88;
+        glowA.visible = glowB.visible = !this.motion.matches;
       } else {
         ringA.visible = ringB.visible = false;
         glowA.visible = glowB.visible = false;
@@ -1059,7 +1015,7 @@ export class Stage {
       if (pairs && !pairs.has(index)) return;
       for (const square of [a, b]) {
         const badge = new T.Mesh(this.badgeGeometry, this.pairBadges[index]);
-        badge.position.copy(point(square)).setY(0.032);
+        badge.position.copy(point(square)).setY(0.041);
         badge.rotation.set(-Math.PI / 2, 0, this.side === "w" ? 0 : Math.PI);
         badge.renderOrder = 5;
         this.links.add(badge);
@@ -1073,39 +1029,72 @@ export class Stage {
     });
   }
 
+  private colorShift(effect?: Shift["effect"]) {
+    const color = effect === "slide" ? "#0d9488" : shiftColors[0];
+    this.shiftMarkers[0].color.set(color);
+    this.linkMaterials[0].color.set(color);
+    this.linkAuraMaterials[0].color.set(color);
+    this.haloMaterials[0].color.set(color);
+    for (const layer of [this.shiftEffects[0], this.underGlows[0], this.shiftPillars[0]]) {
+      layer.forEach((plane) => plane.material.color.set(color));
+    }
+  }
+
   private addShiftArrow(a: Square, b: Square, pair: number, twoWay: boolean, phaseOffset: number) {
-    const from = point(a).setY(0.095);
-    const to = point(b).setY(0.095);
-    const direction = to.clone().sub(from).normalize();
-    const bend = twoWay ? 0.56 : 0.18;
-    from.addScaledVector(direction, 0.18);
-    to.addScaledVector(direction, -0.22);
-    const middle = from.clone().lerp(to, 0.5);
-    middle.add(new T.Vector3(-direction.z * bend, this.overhead ? 0 : 0.42, direction.x * bend));
+    const start = point(a);
+    const end = point(b);
+    const dist = start.distanceTo(end);
+    const direction = end.clone().sub(start).normalize();
+    const perpX = -direction.z;
+    const perpZ = direction.x;
+    // Adaptive smooth tactical arc: cleanly bows around pieces without cutting across silhouettes
+    const sideOffset = twoWay ? Math.min(0.24, 0.14 + dist * 0.025) : 0;
+    const bend = twoWay ? Math.min(0.68, 0.36 + dist * 0.09) : (dist < 2.2 ? 0.0 : 0.10);
+    const baseY = this.overhead ? 0.08 : 0.14;
+    const arcY = this.overhead ? 0.02 : Math.min(0.95, 0.48 + dist * 0.13);
+
+    const from = start.clone()
+      .addScaledVector(direction, 0.28)
+      .add(new T.Vector3(perpX * sideOffset, baseY, perpZ * sideOffset));
+    const to = end.clone()
+      .addScaledVector(direction, -0.30)
+      .add(new T.Vector3(perpX * sideOffset, baseY, perpZ * sideOffset));
+    const middle = from.clone().lerp(to, 0.5)
+      .add(new T.Vector3(perpX * bend, arcY, perpZ * bend));
+
     const curve = new T.QuadraticBezierCurve3(from, middle, to);
     const material = this.linkMaterials[pair];
     const auraMaterial = this.linkAuraMaterials[pair];
-    const core = new T.Mesh(new T.TubeGeometry(curve, 30, 0.019, 8, false), material);
-    const aura = new T.Mesh(new T.TubeGeometry(curve, 24, 0.046, 8, false), auraMaterial);
-    const head = new T.Mesh(this.arrowHeadGeometry, material);
-    head.position.copy(curve.getPoint(0.83));
-    head.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), curve.getTangent(0.83));
-    aura.renderOrder = 3;
-    core.renderOrder = head.renderOrder = 4;
-    this.links.add(aura, core, head);
 
-    // Twin staggered energy comets per arc (initialized directly on curve so static/reducedMotion views stay crisp)
-    for (const subPhase of [0.28, 0.78]) {
+    // Smooth precision ribbon tube (no noisy zigzag squiggle)
+    const core = new T.Mesh(new T.TubeGeometry(curve, 36, 0.020, 8, false), material);
+    const aura = new T.Mesh(new T.TubeGeometry(curve, 28, 0.048, 8, false), auraMaterial);
+    aura.renderOrder = 3;
+    core.renderOrder = 4;
+    this.links.add(aura, core);
+
+    // Directional tactical chevrons showing flow clearly at a glance
+    const arrowStops = dist >= 2.2 ? [0.52, 0.84] : [0.76];
+    for (const stop of arrowStops) {
+      const head = new T.Mesh(this.arrowHeadGeometry, material);
+      head.position.copy(curve.getPoint(stop));
+      head.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), curve.getTangent(stop).normalize());
+      head.renderOrder = 5;
+      this.links.add(head);
+    }
+
+    // Twin staggered energy comets gliding cleanly along the tactical arc
+    for (const subPhase of [0.24, 0.74]) {
       const phase = pair * 0.35 + phaseOffset + subPhase;
       const initT = ((phase % 1) + 1) % 1;
       const initPos = curve.getPoint(initT);
       const initEnv = Math.sin(Math.PI * initT);
-      const bead = new T.Mesh(this.pulseBeadGeometry, this.effectMaterials[pair === 0 ? 0 : 2]);
+      const bead = new T.Mesh(this.pulseBeadGeometry, material);
       const halo = new T.Sprite(this.haloMaterials[pair]);
       bead.position.copy(initPos);
-      bead.scale.setScalar(0.62 + initEnv * 0.45);
+      bead.scale.setScalar(0.55 + initEnv * 0.48);
       halo.position.copy(initPos);
-      const initHalo = 0.16 + initEnv * 0.12;
+      const initHalo = 0.14 + initEnv * 0.12;
       halo.scale.set(initHalo, initHalo, 1);
       bead.renderOrder = 6;
       halo.renderOrder = 5;
@@ -1114,34 +1103,47 @@ export class Stage {
     }
   }
 
-  frame(side: Color, overhead = false, pitch = 45) {
+  frame(side: Color, overhead = false, pitch = 55, touchControls = false) {
+    this.rotateVersion++;
     this.facingAngle = undefined;
     this.side = side;
     this.rig.playPitch = pitch;
     this.overhead = overhead;
+    this.touchControls = touchControls;
+    for (const [square, dot] of this.legalDots) {
+      dot.scale.setScalar(touchControls && !this.meshes.has(square) ? 1.45 : 1);
+    }
     this.pieceLayer.visible = this.contactShadows.visible = !overhead;
     this.flatPieces.visible = overhead;
     if (overhead) for (const piece of this.meshes.values()) this.addFlatPiece(piece);
     this.labels.w.visible = side === "w";
     this.labels.b.visible = side === "b";
-    this.linkKey = "";
+    this.linkKey = undefined;
     this.invalidateShadows();
+  }
+
+  setBoardFocus(focused: boolean) {
+    if (this.rig.boardFocus === focused) return;
+    this.rig.boardFocus = focused;
+    this.needsRender = true;
   }
 
   async rotateTo(side: Color) {
     if (this.side === side && this.facingAngle === undefined) return;
+    const version = ++this.rotateVersion;
     const fromAngle = this.facingAngle ?? (this.side === "w" ? 0 : Math.PI);
     const toAngle = side === "w" ? 0 : Math.PI;
-    const overhead = this.overhead;
-    this.labels.w.visible = false;
-    this.labels.b.visible = false;
-    await this.animate(460, (progress) => {
-      const t = smooth(progress);
-      this.facingAngle = fromAngle + (toAngle - fromAngle) * t;
-      this.needsRender = true;
-    });
-    this.facingAngle = undefined;
-    this.frame(side, overhead, this.rig.playPitch);
+    this.facingAngle = fromAngle;
+    this.labels.w.visible = this.labels.b.visible = false;
+    try {
+      await this.animate(460, (progress) => {
+        if (version !== this.rotateVersion) return;
+        this.facingAngle = fromAngle + (toAngle - fromAngle) * smooth(progress);
+        this.needsRender = true;
+      });
+    } finally {
+      if (version === this.rotateVersion) this.frame(side, this.overhead, this.rig.playPitch, this.touchControls);
+    }
   }
 
   setInteraction(enabled: boolean, side: Color = "w") {
@@ -1149,6 +1151,7 @@ export class Stage {
     this.activeSide = side;
     if (!enabled) {
       this.cancelDrag();
+      this.cancelTouchTap();
       this.clearHover();
     }
   }
@@ -1157,6 +1160,9 @@ export class Stage {
     const ratio = high ? Math.min(Math.max(devicePixelRatio, 1.35), 2) : 1;
     if (this.renderer.getPixelRatio() === ratio && this.renderer.shadowMap.enabled === high) return;
     this.renderer.setPixelRatio(ratio);
+    const w = this.canvas.clientWidth;
+    const h = this.canvas.clientHeight;
+    if (w > 0 && h > 0) this.renderer.setSize(w, h, false);
     this.renderer.shadowMap.enabled = high;
     this.invalidateShadows();
   }
@@ -1167,9 +1173,10 @@ export class Stage {
   }
 
   private animate(duration: number, render: Tween["render"]) {
+    this.tween?.end(false);
     return new Promise<boolean>((resolve) => {
       this.tween = {
-        duration: this.motion.matches ? 1 : duration * (this.speed === "fast" ? 0.58 : 1),
+        duration: this.motion.matches ? 1 : duration * this.motionScale,
         start: performance.now(),
         render,
         end: resolve,
@@ -1177,10 +1184,12 @@ export class Stage {
     });
   }
 
+  private get motionScale() { return this.speed === "fast" ? 0.58 : 1; }
+
   cancelAnimations() {
-    this.facingAngle = undefined;
     this.finishArrival();
     this.cancelDrag();
+    this.cancelTouchTap();
     this.dropped = undefined;
     this.shifting = false;
     this.pendingShift = null;
@@ -1226,24 +1235,30 @@ export class Stage {
       const rookFrom = castle && point(castle.from);
       const rookTo = castle && point(castle.to);
       const direction = to.clone().sub(from).normalize();
-      const contact = enemy ? 0.42 : dragged ? 0.12 : 0.64;
+      const contact = enemy ? 0.40 : dragged ? 0.12 : 0.64;
       const impactPoint = enemy ? point(capturedSquare).lerp(to, 0.35) : to;
+      const duration = enemy ? 650 : dragged ? 165 : 360;
+      const release = enemy ? contact + captureHoldMs / (duration * this.motionScale) : contact;
+      const strike = enemy && !dragged ? to.clone().addScaledVector(direction, -0.16) : to;
       let hit = false;
       let lastTrail = 0;
-      const completed = await this.animate(enemy ? 650 : dragged ? 165 : 360, (progress) => {
-        const travel = T.MathUtils.smoothstep(progress, 0.08, contact);
-        object.position.lerpVectors(from, to, dragged ? 1 : travel);
+      const completed = await this.animate(duration, (progress) => {
+        const travel = T.MathUtils.smoothstep(progress, 0.11, contact);
+        object.position.lerpVectors(from, strike, dragged ? 1 : travel);
+        if (enemy && !dragged) object.position.lerp(to, T.MathUtils.smoothstep(progress, release, release + 0.13));
         const arc = Math.sin(Math.PI * travel);
-        if (!dragged) object.position.y += arc * (move.piece === "n" ? 0.92 : enemy ? 0.34 : 0.24);
+        if (!dragged) object.position.y += arc * (move.piece === "n" ? 1.05 : enemy ? 0.42 : 0.30);
         object.rotation.y = !dragged && move.piece === "n" ? arc * 0.32 : 0;
         if (!dragged && travel > 0.14 && travel < 0.88 && travel - lastTrail >= 0.16) {
           lastTrail = travel;
           this.trailMote(object.position, enemy ? 1 : 0);
         }
-        const restStart = enemy ? 0.48 : contact;
-        const settle = T.MathUtils.clamp((progress - restStart) / (dragged ? 0.76 : 0.36), 0, 1);
-        const squash = progress < 0.08 ? -Math.sin(progress / 0.08 * Math.PI) * 0.12
-          : -Math.sin(settle * 2 * Math.PI) * (1 - settle) * (enemy ? 0.28 : 0.22);
+        const settle = T.MathUtils.clamp((progress - release) / (dragged ? 0.76 : 0.36), 0, 1);
+        const anticipates = !dragged && progress < 0.11;
+        const held = enemy && progress >= contact && progress < release;
+        const squash = anticipates ? -Math.sin(progress / 0.11 * Math.PI) * 0.17
+          : held ? -0.13
+            : arc * 0.15 - Math.sin(settle * 2.75 * Math.PI) * (1 - settle) * (enemy ? 0.30 : 0.24);
         const rest = object.userData.restScale!;
         object.scale.set(rest.x * (1 - squash * 0.5), rest.y * (1 + squash), rest.z * (1 - squash * 0.5));
         if (castle && rookFrom && rookTo) castle.rook.position.lerpVectors(rookFrom, rookTo, travel);
@@ -1251,11 +1266,12 @@ export class Stage {
           hit = true;
           impact();
           this.burst(impactPoint, enemy ? 28 : heavyPiece ? 12 : 9, enemy ? direction : undefined);
+          if (enemy) this.comicImpact(impactPoint, "capture");
           if (enemy) this.shake(240, 0.09);
           else if (heavyPiece) this.shake(95, 0.022);
         }
         if (enemy && progress >= contact) {
-          const flight = T.MathUtils.clamp((progress - 0.48) / 0.52, 0, 1);
+          const flight = T.MathUtils.clamp((progress - release) / (1 - release), 0, 1);
           enemy.position.copy(point(capturedSquare)).addScaledVector(direction, flight * 5.9);
           enemy.position.y += Math.sin(Math.PI * flight) * 2.6 - flight * flight * 2.55;
           enemy.rotation.set(flight * Math.PI * 3.2, flight * 4.2, flight * Math.PI * 2.1);
@@ -1304,21 +1320,36 @@ export class Stage {
       .filter((entry): entry is { square: Square; piece: PieceMesh } => Boolean(entry.piece));
     if (!pieces.length) return;
     const allPillars = this.shiftPillars.flat();
-    pieces.forEach(({ square }, idx) => {
+    const swirls = pieces.map(({ square }, idx) => {
       const pos = point(square);
       this.burst(pos, 22);
+      this.comicImpact(pos, "morph");
       const beam = allPillars[idx % allPillars.length];
       beam.position.copy(pos).setY(0.01);
       beam.visible = true;
+      const points = Array.from({ length: 28 }, (_, i) => {
+        const t = i / 27;
+        const a = t * Math.PI * 4.5;
+        const r = 0.42 - 0.25 * t;
+        return new T.Vector3(Math.cos(a) * r, 0.04 + t * 1.55, Math.sin(a) * r);
+      });
+      const ribbon = new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(points), 36, 0.020, 8, false), this.linkMaterials[1]);
+      ribbon.position.copy(pos);
+      this.shiftTrails.add(ribbon);
+      return ribbon;
     });
-    this.shake(210, 0.072);
+    if (pieces.length) this.rig.pulseFocus(point(pieces[0].square), 0.055, 620);
+    this.shake(190, 0.055);
     const completed = await this.animate(420, (progress) => {
       const lift = Math.sin(progress * Math.PI);
       pieces.forEach(({ piece }, idx) => {
         const rest = piece.userData.restScale!;
         piece.position.y = boardHeight + lift * 0.44;
         piece.rotation.y = smooth(progress) * Math.PI * 2;
-        piece.scale.copy(rest).multiplyScalar(0.72 + progress * 0.28 + lift * 0.26);
+        piece.scale.set(rest.x * (0.69 + progress * 0.31), rest.y * (0.75 + progress * 0.25 + lift * 0.29),
+          rest.z * (0.69 + progress * 0.31));
+        swirls[idx].rotation.y = -progress * Math.PI * 5;
+        swirls[idx].scale.setScalar(0.55 + lift * 0.79);
         const beam = allPillars[idx % allPillars.length];
         beam.scale.set(0.7 + progress * 0.55, 0.6 + lift * 0.85, 0.7 + progress * 0.55);
         beam.material.opacity = lift * 0.62;
@@ -1326,6 +1357,7 @@ export class Stage {
       this.invalidateShadows();
     });
     allPillars.forEach((beam) => { beam.visible = false; });
+    this.clearShiftTrails();
     if (completed) {
       for (const { square, piece } of pieces) this.place(square, piece);
     }
@@ -1362,9 +1394,11 @@ export class Stage {
       const wEject = wDir.clone().negate().add(new T.Vector3(0.4, 0, -0.35)).normalize();
       const bEject = bDir.clone().negate().add(new T.Vector3(-0.4, 0, 0.35)).normalize();
       const contact = clash ? 0.43 : 0.72;
+      const duration = clash ? 780 : 420;
+      const release = contact + captureHoldMs / (duration * this.motionScale);
       const clashBeam = this.shiftPillars[0][0];
       let hit = false;
-      const completed = await this.animate(clash ? 780 : 420, (progress) => {
+      const completed = await this.animate(duration, (progress) => {
         if (clash) {
           const rush = T.MathUtils.smoothstep(progress, 0.05, contact);
           if (progress < contact) {
@@ -1380,22 +1414,24 @@ export class Stage {
             if (!hit) {
               hit = true;
               onImpact();
-              this.shake(360, 0.135);
-              this.burst(impactPoint, 30, wEject);
-              this.burst(impactPoint, 26, bEject);
+              this.rig.pulseFocus(impactPoint, 0.078, 780);
+              this.shake(360, 0.14, [wDir.x, wDir.z]);
+              this.comicImpact(impactPoint, "clash");
+              this.burst(impactPoint, 24, wEject);
+              this.burst(impactPoint, 20, bEject);
               clashBeam.position.copy(impactPoint).setY(0.01);
               clashBeam.visible = true;
             }
-            const flight = T.MathUtils.clamp((progress - 0.48) / 0.52, 0, 1);
+            const flight = T.MathUtils.clamp((progress - release) / (1 - release), 0, 1);
             clashBeam.scale.set(0.85 + flight * 0.9, 1.15 - flight * 0.45, 0.85 + flight * 0.9);
             clashBeam.material.opacity = (1 - flight) * 0.72;
             if (wObj) {
-              wObj.position.copy(impactPoint).addScaledVector(wEject, flight * 6.4);
+              wObj.position.copy(impactPoint).addScaledVector(wEject, 0.13 + flight * 6.4);
               wObj.position.y += Math.sin(Math.PI * flight) * 2.9 - flight * flight * 2.65;
               wObj.rotation.set(flight * Math.PI * 3.4, flight * 4.6, flight * Math.PI * 2.3);
             }
             if (bObj) {
-              bObj.position.copy(impactPoint).addScaledVector(bEject, flight * 6.4);
+              bObj.position.copy(impactPoint).addScaledVector(bEject, 0.13 + flight * 6.4);
               bObj.position.y += Math.sin(Math.PI * flight) * 2.9 - flight * flight * 2.65;
               bObj.rotation.set(-flight * Math.PI * 3.4, -flight * 4.6, -flight * Math.PI * 2.3);
             }
@@ -1483,6 +1519,7 @@ export class Stage {
     });
     if (!motions.length) return;
     this.indicate(null);
+    this.colorShift(event.effect);
     const applied = { event, pairs: new Set(motions.map(({ pair }) => pair)) };
     this.shifting = true;
     this.showShift(event, false, applied.pairs);
@@ -1511,8 +1548,12 @@ export class Stage {
         this.shiftTrails.add(aura, core);
         return { coreGeo, auraGeo };
       });
+      // Subtle cinematic focus pull toward the SHIFT action center
+      const focusCenter = motions.reduce((acc, m) => acc.add(m.from).add(m.to), new T.Vector3())
+        .divideScalar(motions.length * 2);
+      this.rig.pulseFocus(focusCenter, 0.052, paired ? 1280 : 1060);
       // Subtle launch rumble as clockwork unlatches
-      this.shake(150, 0.04);
+      this.shake(140, 0.035);
       const landed = new Set<number>();
       const completed = await this.animate(paired ? 1320 : 1100, (p) => {
         for (const [index, pair] of event.pairs.entries()) {
@@ -1543,7 +1584,10 @@ export class Stage {
           object.position.z += sideZ * arc;
           object.rotation.y = smooth(k) * Math.PI * 2;
           object.rotation.z = Math.sin(Math.PI * k * 2) * 0.15;
-          object.scale.copy(object.userData.restScale!).multiplyScalar(1 + arc * 0.065);
+          const settle = T.MathUtils.clamp((t - 0.80) / 0.2, 0, 1);
+          const snap = arc * 0.19 - Math.sin(settle * 2.5 * Math.PI) * (1 - settle) * 0.25;
+          const rest = object.userData.restScale!;
+          object.scale.set(rest.x * (1 - snap * 0.42), rest.y * (1 + snap), rest.z * (1 - snap * 0.42));
           if (k > 0.08 && k < 0.92 && k - motion.lastSpark >= 0.11) {
             motion.lastSpark = k;
             this.trailMote(object.position, pair === 0 ? 0 : 2);
@@ -1563,10 +1607,10 @@ export class Stage {
           const [glowA, glowB] = this.underGlows[pair];
           const [beamA, beamB] = this.shiftPillars[pair];
           first.visible = second.visible = glowA.visible = glowB.visible = beamA.visible = beamB.visible = active;
-          first.scale.setScalar(0.56 + 0.46 * grow + 0.18 * land);
-          second.scale.setScalar(0.60 + 0.42 * grow + 0.62 * land);
-          first.rotation.z = t * 3.4;
-          second.rotation.z = -t * 3.4;
+          first.scale.setScalar(0.88 + 0.14 * grow + 0.18 * land);
+          second.scale.setScalar(0.90 + 0.14 * grow + 0.36 * land);
+          first.rotation.z = 0;
+          second.rotation.z = 0;
           first.material.opacity = grow * (1 - T.MathUtils.smoothstep(t, 0.42, 0.90));
           second.material.opacity = (0.52 * grow + 0.56 * Math.sin(Math.PI * land)) * (1 - land);
 
@@ -1620,10 +1664,11 @@ export class Stage {
     for (const square of this.markers.keys()) this.elevateTile(square, 0);
   }
 
-  private shake(duration = 180, intensity = 0.065) {
+  private shake(duration = 180, intensity = 0.065, dir?: [number, number]) {
     if (this.cameraShake && !this.motion.matches) {
       this.shakeDuration = duration;
       this.shakeIntensity = intensity;
+      this.shakeDir = dir;
       this.shakeUntil = performance.now() + duration;
     }
   }
@@ -1657,69 +1702,130 @@ export class Stage {
     });
   }
 
+  private comicImpact(position: T.Vector3, kind: "capture" | "clash" | "morph") {
+    if (this.motion.matches) return;
+    const born = performance.now();
+    const morph = kind === "morph";
+    const clash = kind === "clash";
+    // Layer 1: Soft alpha-fading volumetric dust/mist billboards hugging the board (no solid plastic balls)
+    const count = clash ? 10 : morph ? 7 : 5;
+    const tintPalette = morph
+      ? ["#e9d5ff", "#ddd6fe", "#f5f3ff"]
+      : ["#f7efe2", "#e8e2d8", "#dce4ee"];
+    for (let i = 0; i < count; i++) {
+      const angle = (i / count) * Math.PI * 2 + (i % 2) * 0.25;
+      const radius = clash ? 0.22 + (i % 3) * 0.12 : 0.16 + (i % 2) * 0.08;
+      const mat = new T.SpriteMaterial({
+        map: this.smokeMap,
+        color: tintPalette[i % tintPalette.length],
+        transparent: true,
+        opacity: clash ? 0.62 : 0.48,
+        depthWrite: false,
+        toneMapped: false,
+      });
+      const puff = new T.Sprite(mat);
+      puff.position.copy(position).add(new T.Vector3(
+        Math.cos(angle) * radius,
+        0.14 + (i % 3) * 0.07,
+        Math.sin(angle) * radius,
+      ));
+      puff.userData.smokeSize = (clash ? 0.58 : 0.42) + (i % 3) * 0.16;
+      puff.userData.baseOpacity = mat.opacity;
+      puff.scale.setScalar(0.16);
+      puff.renderOrder = 6;
+      this.effects.add(puff);
+      const speed = clash ? 1.05 + (i % 3) * 0.24 : 0.68;
+      const velocity = new T.Vector3(Math.cos(angle) * speed, morph ? 0.85 : 0.28 + (i % 2) * 0.14, Math.sin(angle) * speed);
+      this.particles.push({ object: puff, velocity, born: born + (i % 3) * 18, life: 480 + (i % 3) * 85, disposeMaterial: true });
+    }
+    if (kind === "capture") return;
+    // Layer 2: Crisp additive luminance core flash (replaces harsh black-outlined cartoon sticker)
+    const flashMat = new T.SpriteMaterial({
+      map: this.flashMap,
+      color: morph ? "#c4b5fd" : "#ffd699",
+      transparent: true,
+      opacity: 0.96,
+      blending: T.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const flash = new T.Sprite(flashMat);
+    flash.position.copy(position).y += morph ? 0.95 : 0.68;
+    flash.userData.flashSize = morph ? 1.45 : 2.15;
+    flash.scale.setScalar(0.2);
+    flash.renderOrder = 9;
+    this.effects.add(flash);
+    this.particles.push({
+      object: flash,
+      velocity: new T.Vector3(0, morph ? 0.35 : 0.15, 0),
+      born,
+      life: morph ? 420 : 360,
+      disposeMaterial: true,
+    });
+  }
+
   private burst(position: T.Vector3, count: number, direction?: T.Vector3) {
     if (this.motion.matches) return;
     const born = performance.now();
-    const waveCount = count >= 22 ? 3 : count >= 12 ? 2 : 1;
+    // Layer 3: Feathered ground shockwave planes expanding & fading smoothly
+    const waveCount = count >= 22 ? 2 : 1;
     for (let w = 0; w < waveCount; w++) {
-      const ring = new T.Mesh(this.captureGeometry, this.effectMaterials[w % 3]);
-      ring.position.copy(position).setY(0.034 + w * 0.006);
+      const waveMat = new T.MeshBasicMaterial({
+        map: this.shockwaveMap,
+        color: w === 0 ? "#fb923c" : "#f43f5e",
+        transparent: true,
+        opacity: w === 0 ? 0.88 : 0.65,
+        blending: T.AdditiveBlending,
+        depthWrite: false,
+        side: T.DoubleSide,
+        toneMapped: false,
+      });
+      const ring = new T.Mesh(this.shockwaveGeometry, waveMat);
+      ring.position.copy(position).setY(0.022 + w * 0.005);
       ring.rotation.x = -Math.PI / 2;
       ring.userData.shockwave = true;
+      ring.userData.baseOpacity = waveMat.opacity;
+      ring.renderOrder = 5;
       this.effects.add(ring);
       this.particles.push({
         object: ring,
         velocity: new T.Vector3(),
-        born: born + w * 55,
-        life: 360 + w * 65,
+        born: born + w * 65,
+        life: 410 + w * 75,
+        disposeMaterial: true,
       });
     }
-    const total = Math.round(count * 1.4);
+    // Layer 4: Velocity-oriented directional energy streaks & subtle micro debris
+    const total = Math.round(count * 0.92);
+    const up = new T.Vector3(0, 1, 0);
     for (let i = 0; i < total; i++) {
       const angle = i * 2.399;
-      const geometry = direction
-        ? (i % 3 === 0 ? this.sparkGeometry : this.chipGeometry)
-        : (i % 3 === 0 ? this.sparkGeometry : this.particleGeometry);
+      const isStreak = i % 3 !== 0;
+      const geometry = isStreak ? this.sparkGeometry : direction ? this.chipGeometry : this.particleGeometry;
       const object = new T.Mesh(geometry, this.effectMaterials[i % this.effectMaterials.length]);
-      object.position.copy(position).y += direction ? 0.36 : 0.16;
-      object.rotation.set(angle * 0.13, angle * 0.7, angle);
-      const speed = (direction ? 1.6 : 0.9) * (1 + (i % 3) * 0.85);
-      const velocity = new T.Vector3(Math.cos(angle) * speed, 1.85 + i % 4 * 0.48, Math.sin(angle) * speed);
-      if (direction) velocity.addScaledVector(direction, 1.25);
+      object.position.copy(position).y += direction ? 0.34 : 0.18;
+      const speed = (direction ? 1.75 : 1.0) * (0.9 + (i % 3) * 0.65);
+      const velocity = new T.Vector3(Math.cos(angle) * speed, 1.55 + (i % 4) * 0.42, Math.sin(angle) * speed);
+      if (direction) velocity.addScaledVector(direction, 1.35);
+      if (isStreak) {
+        object.userData.streak = true;
+        object.quaternion.setFromUnitVectors(up, velocity.clone().normalize());
+      } else {
+        object.rotation.set(angle * 0.13, angle * 0.7, angle);
+      }
       this.effects.add(object);
-      this.particles.push({ object, born, life: 430 + i % 4 * 85, velocity });
+      this.particles.push({ object, born, life: 390 + (i % 4) * 75, velocity });
     }
   }
 
   private get viewCamera() { return this.overhead ? this.rig.flatCamera : this.rig.camera; }
-
-  private placeSeats() {
-    const camera = this.viewCamera;
-    const width = this.viewportHeight * this.rig.camera.aspect;
-    const tableTop = tabletopSize.y + tabletopSize.height / 2;
-    for (const side of ["w", "b"] as const) {
-      const seat = this.seats[side];
-      const near = side === this.side;
-      const worldX = near ? 0 : 4.3 * flip(side);
-      const z = flip(side) * (near ? 4.7 : 4.8);
-      const projected = this.seatPoint.set(worldX, tableTop, z).project(camera);
-      const center = projected.x;
-      const x = (1 + center) * 50;
-      const y = (1 - projected.y) * 50;
-      const radius = this.seatPoint.set(worldX + 0.42, tableTop, z).project(camera).x;
-      const size = Math.max(26, Math.min(76, Math.abs(radius - center) * width));
-      seat.style.setProperty("--seat-size", Math.round(size) + "px");
-      seat.style.left = x.toFixed(2) + "%";
-      seat.style.top = y.toFixed(2) + "%";
-    }
-  }
 
   private updateContactShadows() {
     let index = 0;
     for (const piece of this.meshes.values()) {
       const { x, y, z } = piece.position;
       if (Math.abs(x) >= 4 || Math.abs(z) >= 4 || y < -0.07) continue;
-      const size = 0.96 * piece.scale.x + Math.max(0, y - boardHeight) * 0.1;
+      const size = contactShadowSize * piece.scale.x + Math.max(0, y - boardHeight) * 0.07;
       this.contactMatrix.makeScale(size, 1, size).setPosition(x, 0.009, z);
       this.contactShadows.setMatrixAt(index++, this.contactMatrix);
     }
@@ -1732,24 +1838,24 @@ export class Stage {
     if (this.rig.shot && !this.needsRender && ms - this.lastTick < 32) return;
     const dt = Math.min(0.05, (ms - (this.lastTick || ms)) / 1000);
     this.lastTick = ms;
-    const reduced = this.motion.matches;
+    const reduced = this.motion.matches || (this.presentation && !this.rig.shot);
     if (reduced && !this.needsRender && !this.arrival && !this.tween && !this.particles.length) return;
     this.rig.place(ms, reduced, {
       height: this.viewportHeight,
-      hudTop: this.hudTop,
       side: this.side,
       overhead: this.overhead,
       presentation: this.presentation,
-      shakeUntil: this.shakeUntil,
+      shakeUntil: reduced || !this.cameraShake ? 0 : this.shakeUntil,
       shakeDuration: this.shakeDuration,
       shakeIntensity: this.shakeIntensity,
+      shakeDir: this.shakeDir,
       facingAngle: this.facingAngle,
     });
-    if (!this.presentation) this.placeSeats();
     this.motes.visible = !reduced;
     this.motes.rotation.y = ms * 0.000045;
     this.motes.position.y = Math.sin(ms * 0.0006) * 0.16;
     this.canvas.dataset.cameraPosition = JSON.stringify(this.viewCamera.position.toArray());
+    this.canvas.dataset.coordinateSide = this.labels.w.visible ? "w" : this.labels.b.visible ? "b" : "";
     this.canvas.dataset.presenting = String(this.presentation);
     this.canvas.toggleAttribute("data-cinematic", Boolean(this.rig.shot));
     this.canvas.dataset.cameraTarget = JSON.stringify(this.rig.cameraTarget.toArray());
@@ -1760,7 +1866,7 @@ export class Stage {
     } else {
       delete this.canvas.dataset.flatHeight;
     }
-    const checkPhase = reduced ? 0.3 : Math.max(0, ms - this.checkStarted) % 1150 / 1150;
+    const checkPhase = reduced ? 0.3 : Math.max(0, ms - this.checkStarted) % 1100 / 1100;
     if (this.arrival) {
       const progress = T.MathUtils.clamp((ms - this.arrival.start) / this.arrival.duration, 0, 1);
       this.arrival.render(progress);
@@ -1768,7 +1874,7 @@ export class Stage {
       if (progress === 1) this.arrival = undefined;
     }
     if (this.tween) {
-      const progress = T.MathUtils.clamp((ms - this.tween.start) / this.tween.duration, 0, 1);
+      const progress = this.motion.matches ? 1 : T.MathUtils.clamp((ms - this.tween.start) / this.tween.duration, 0, 1);
       this.tween.render(progress);
       this.invalidateShadows();
       if (progress === 1) {
@@ -1790,23 +1896,23 @@ export class Stage {
         }
       }
       const shakeTime = Math.min(1, checkPhase * 3.6);
-      const kingTilt = reduced ? 0 : 0.07 * Math.sin(shakeTime * 4 * Math.PI) * (1 - shakeTime);
+      const kingTilt = reduced ? 0 : -0.09 + 0.10 * Math.sin(shakeTime * 5 * Math.PI) * (1 - shakeTime);
       const selectAge = ms - this.selectedAt;
-      const selectPop = !reduced && selectAge >= 0 && selectAge < 220
-        ? Math.sin((selectAge / 220) * Math.PI) * 0.085
-        : 0;
+      const selectT = !reduced ? T.MathUtils.clamp(selectAge / 245, 0, 1) : 1;
+      const selectPop = -Math.sin(2 * Math.PI * selectT) * (1 - selectT) * 0.17;
       for (const [square, object] of this.meshes) {
         if (drag?.piece === object) continue;
         const isSelected = square === this.selected;
         const lifted = isSelected || (square === this.hovered && object.userData.color === this.activeSide);
-        const y = boardHeight + (lifted ? 0.12 + (reduced ? 0 : Math.sin(ms * 0.0045) * 0.026) : 0);
+        const lift = isSelected ? T.MathUtils.smoothstep(selectT, 0.18, 0.64) : 0.65;
+        const y = boardHeight + (lifted ? lift * (0.14 + (!reduced ? Math.sin(ms * 0.0045) * 0.021 : 0)) : 0);
         if (Math.abs(object.position.y - y) > 0.001) {
           object.position.y = reduced ? y : T.MathUtils.lerp(object.position.y, y, 1 - Math.exp(-dt * 16));
         }
         if (object.userData.restScale) {
           const rest = object.userData.restScale;
-          const s = isSelected ? 1 + selectPop : 1;
-          object.scale.set(rest.x * (1 - selectPop * 0.35), rest.y * s, rest.z * (1 - selectPop * 0.35));
+          const pop = isSelected ? selectPop : 0;
+          object.scale.set(rest.x * (1 - pop * 0.48), rest.y * (1 + pop), rest.z * (1 - pop * 0.48));
         }
         const tilt = square === this.checked ? kingTilt : 0;
         if (object.rotation.z !== tilt) object.rotation.z = tilt;
@@ -1819,12 +1925,12 @@ export class Stage {
         for (const square of pair) this.elevateTile(square, hoverLift);
         const [ringA, ringB] = this.shiftEffects[pairIdx];
         const [glowA, glowB] = this.underGlows[pairIdx];
-        ringA.rotation.z = ms * 0.00075;
-        ringB.rotation.z = -ms * 0.00075;
-        ringA.scale.setScalar(0.84 + pulse * 0.08);
-        ringB.scale.setScalar(0.84 + pulse * 0.08);
-        ringA.material.opacity = 0.22 + pulse * 0.22;
-        ringB.material.opacity = 0.22 + pulse * 0.22;
+        ringA.rotation.z = 0;
+        ringB.rotation.z = 0;
+        ringA.scale.setScalar(0.93 + pulse * 0.06);
+        ringB.scale.setScalar(0.93 + pulse * 0.06);
+        ringA.material.opacity = 0.72 + pulse * 0.24;
+        ringB.material.opacity = 0.72 + pulse * 0.24;
         glowA.scale.setScalar(0.88 + pulse * 0.14);
         glowB.scale.setScalar(0.88 + pulse * 0.14);
         glowA.material.opacity = 0.24 + pulse * 0.22;
@@ -1848,12 +1954,15 @@ export class Stage {
     if (this.checked) {
       this.checkMarker.opacity = 0.36 + Math.sin(Math.PI * checkPhase) * 0.28;
       this.checkRipple.scale.setScalar(0.78 + checkPhase * 0.5);
-      this.checkRipple.material.opacity = 0.92 * (1 - checkPhase);
+      this.checkRipple.material.opacity = 0.62 + 0.36 * Math.sin(Math.PI * checkPhase);
+      this.checkRipple.material.color.copy(this.alarmAmber).lerp(this.alarmCoral, reduced ? 0 : checkPhase);
     }
     this.linkMaterials.forEach(material => { material.opacity = 0.72 + pulse * 0.28; });
     this.linkAuraMaterials.forEach(material => { material.opacity = 0.18 + pulse * 0.20; });
     this.hoverMarker.scale.setScalar(1 + pulse * 0.06);
     this.selectionRing.material.opacity = 0.62 + pulse * 0.26;
+    const streakUp = new T.Vector3(0, 1, 0);
+    const streakVel = new T.Vector3();
     this.particles = this.particles.filter(particle => {
       if (ms < particle.born) {
         particle.object.visible = false;
@@ -1862,19 +1971,49 @@ export class Stage {
       const age = ms - particle.born;
       if (age >= particle.life) {
         this.effects.remove(particle.object);
+        if (particle.disposeMaterial && "material" in particle.object) {
+          (particle.object.material as T.Material).dispose();
+        }
         return false;
       }
       particle.object.visible = true;
+      const growth = age / particle.life;
       if (particle.object.userData.shockwave) {
-        const growth = age / particle.life;
-        particle.object.scale.set(0.45 + growth * 2.95, 0.45 + growth * 2.95, 1);
-        particle.object.visible = growth < 0.88;
-      } else {
-        particle.velocity.y -= dt * 5;
+        const easeOut = 1 - (1 - growth) ** 2.4;
+        const size = 0.42 + easeOut * 2.35;
+        particle.object.scale.set(size, size, 1);
+        const mat = (particle.object as T.Mesh).material as T.MeshBasicMaterial;
+        mat.opacity = (particle.object.userData.baseOpacity ?? 0.8) * (1 - growth) ** 1.5;
+      } else if (particle.object.userData.smokeSize) {
+        const drag = Math.exp(-dt * 3.2);
+        particle.velocity.x *= drag;
+        particle.velocity.z *= drag;
         particle.object.position.addScaledVector(particle.velocity, dt);
-        particle.object.rotation.x += dt * 6;
-        particle.object.rotation.z += dt * 4;
-        particle.object.scale.setScalar(1 - age / particle.life);
+        const expand = 0.45 + (1 - (1 - growth) ** 2) * 1.15;
+        particle.object.scale.setScalar(particle.object.userData.smokeSize * expand);
+        const mat = (particle.object as T.Sprite).material as T.SpriteMaterial;
+        mat.opacity = (particle.object.userData.baseOpacity ?? 0.55) * Math.sin(Math.PI * growth) ** 0.7 * (1 - growth * 0.45);
+      } else if (particle.object.userData.flashSize) {
+        const snap = T.MathUtils.smoothstep(growth, 0, 0.16);
+        const fade = (1 - growth) ** 1.6;
+        const size = particle.object.userData.flashSize * (0.35 + snap * 0.85);
+        particle.object.position.addScaledVector(particle.velocity, dt);
+        particle.object.scale.setScalar(size);
+        const mat = (particle.object as T.Sprite).material as T.SpriteMaterial;
+        mat.opacity = 0.96 * fade;
+      } else {
+        particle.velocity.y -= dt * 5.4;
+        particle.object.position.addScaledVector(particle.velocity, dt);
+        if (particle.object.userData.streak && particle.velocity.lengthSq() > 0.01) {
+          streakVel.copy(particle.velocity).normalize();
+          particle.object.quaternion.setFromUnitVectors(streakUp, streakVel);
+          const lifeScale = (1 - growth) ** 0.7;
+          particle.object.scale.set(lifeScale * 0.9, lifeScale * (1.05 + particle.velocity.length() * 0.25), lifeScale);
+        } else {
+          particle.object.rotation.x += dt * 6;
+          particle.object.rotation.z += dt * 4;
+          particle.object.scale.setScalar(1 - growth);
+        }
       }
       return true;
     });

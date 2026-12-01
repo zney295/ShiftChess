@@ -22,7 +22,9 @@ import { BoardGrid } from "./board-grid";
 import { ClockView, TurnClock } from "./clock-view";
 import { drawPlayers } from "./players";
 import { drawShift } from "./shift-hud";
-import { cinematicPosition, cinematicShot, loopLobbyCinematic } from "./cinematic";
+import { shiftChallenge } from "./shift-challenge";
+import { bindGamepad } from "./gamepad";
+import { loopLobbyCinematic, previewPosition } from "./cinematic";
 import { template } from "./template";
 import { bindPreferenceControls, loadPreferences, savePreferences } from "./preferences";
 import {
@@ -33,9 +35,9 @@ import {
   saveProfile,
   type EloDelta,
 } from "./profile";
-import { bindDialogAccessibility, bindRovingTablist } from "./ui-primitives";
+import { DialogStack, bindRovingTablist } from "./ui-primitives";
 import { renderShiftCodexPage, syncCodexTabLabels, type CodexPageId } from "./shift-pages";
-import { STORY_CHAPTERS } from "./story-data";
+import { STORY_CHAPTERS, TRAILER_SCENES, TRAILER_STARTS } from "./story-data";
 import "./style.css";
 
 const host = document.querySelector<HTMLElement>("#app")!;
@@ -54,6 +56,8 @@ const screens = {
   lobby: get("lobby-screen"),
   play: get("play-screen"),
 };
+type Screen = keyof typeof screens;
+const panels = new DialogStack();
 const audio = new GameAudio();
 const bot = new BotPlayer();
 const boardGrid = new BoardGrid(get("board-grid"), (square) => void choose(square));
@@ -61,6 +65,7 @@ const clockView = new ClockView({ w: get("white-clock"), b: get("black-clock") }
 const turnClock = new TurnClock({ w: get("white-player"), b: get("black-player") });
 const preferences = loadPreferences();
 const profile = loadProfile();
+const onlineAvailable = import.meta.env.MODE !== "itch" || Boolean(import.meta.env.VITE_SERVER_URL?.trim());
 audio.muted = preferences.muted;
 const t = (key: CopyKey) => copy[preferences.language][key];
 let currentMatchId = "";
@@ -73,7 +78,8 @@ let flatBoard = false;
 let selected: Square | undefined,
   busy = false,
   loading = false;
-let mode: "local" | "bot" | "online" = "local",
+type LocalMode = "local" | "bot" | "challenge";
+let mode: LocalMode | "online" = "local",
   difficulty: Difficulty = "normal";
 let message: CopyKey | undefined,
   generation = 0;
@@ -96,15 +102,18 @@ let roomQueue = Promise.resolve(),
   toastTimer: number | undefined,
   splashTimer: number | undefined,
   fxCalloutTimer: number | undefined,
-  showcaseTimer: number | undefined,
-  prologueTimer: number | undefined,
   prologueStep = 0,
   acceptSent = false,
   lastOutcomeGeneration = -1;
 let lastDoubleBeatPlies = -1;
 let showcaseMode: "swap" | "slide" | "clash" = "swap";
 let lobbyCinematic: AbortController | undefined;
+let previewPaused = false;
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+const mobileTouch = matchMedia("(pointer: coarse) and (max-width: 60rem)");
+let triedMatchFullscreen = false;
+let matchFullscreenPending = false;
+let boardFocusOverride: boolean | undefined;
 
 const input = (id: string) => get<HTMLInputElement>(id);
 const select = (id: string) => get<HTMLSelectElement>(id);
@@ -120,18 +129,20 @@ function applyStagePreferences() {
 function frameMatch() {
   host.dataset.boardView = flatBoard ? "2d" : preferences.boardView;
   host.dataset.facing = cameraSide();
-  if (!flatBoard) stage?.frame(cameraSide(), preferences.boardView === "2d",
-    preferences.boardView === "3d-high" ? 60 : 45);
+  const higher = preferences.boardView === "3d-high";
+  const pitch = mobileTouch.matches ? (higher ? 72 : 66) : (higher ? 60 : 55);
+  if (!flatBoard) stage?.frame(cameraSide(), preferences.boardView === "2d", pitch, mobileTouch.matches);
 }
 function hideBriefing() {
   dialog("briefing").close();
 }
 
 function closePanels() {
-  for (const d of host.querySelectorAll<HTMLDialogElement>("dialog[open]"))
-    d.close();
+  panels.closeAll();
 }
 let codexPage: CodexPageId = "overview";
+let codexReturnScreen: Exclude<Screen, "codex"> = "start";
+let codexInvoker: HTMLElement | undefined;
 function pauseCodexVideo() {
   const video = document.getElementById("codex-trailer-video") as HTMLVideoElement | null;
   if (video && !video.paused) video.pause();
@@ -139,38 +150,91 @@ function pauseCodexVideo() {
 function renderCodex() {
   const tabs = get("codex-tabs");
   const body = get("codex-body");
+  const backLabel = get("codex-back-label");
+  const inMatch = codexReturnScreen === "play";
+  backLabel.dataset.copy = inMatch ? "resume" : "back";
+  backLabel.textContent = t(inMatch ? "resume" : "back");
+  get("codex-header-actions").hidden = inMatch;
   syncCodexTabLabels(tabs, preferences.language, codexPage);
-  body.innerHTML = renderShiftCodexPage(codexPage, preferences.language);
+  body.setAttribute("aria-labelledby", `codex-tab-${codexPage}`);
+  body.innerHTML = renderShiftCodexPage(codexPage, preferences.language, !inMatch);
+  const video = body.querySelector("video");
+  if (!video) return;
+  const scenes = [...body.querySelectorAll<HTMLButtonElement>("[data-trailer-seek]")];
+  video.addEventListener("timeupdate", () => {
+    const current = scenes.filter((scene) => Number(scene.dataset.trailerSeek) <= video.currentTime).at(-1);
+    scenes.forEach((scene) => {
+      if (scene === current) scene.setAttribute("aria-current", "true");
+      else scene.removeAttribute("aria-current");
+    });
+  });
+  if (typeof VTTCue === "function") {
+    const subtitles = video.addTextTrack("subtitles", "English", "en");
+    TRAILER_SCENES.forEach(({ headline, subtitle, durationSec }, i) => {
+      const start = TRAILER_STARTS[i];
+      const cue = new VTTCue(start + 0.25, start + durationSec, `${headline.en}\n${subtitle.en}`);
+      cue.line = 1;
+      subtitles.addCue(cue);
+    });
+    subtitles.mode = preferences.language === "en" ? "showing" : "disabled";
+  }
 }
 function openCodex(page: CodexPageId = "overview") {
+  if (host.dataset.screen !== "codex") {
+    codexReturnScreen = host.dataset.screen as Exclude<Screen, "codex">;
+    const invoker = panels.entrance ?? document.activeElement;
+    codexInvoker = invoker instanceof HTMLElement ? invoker : undefined;
+  }
   codexPage = page;
   closePanels();
-  closePrologue(false);
   renderCodex();
+  screens.codex.scrollTop = 0;
   showScreen("codex", get("codex-back"));
+  if (codexReturnScreen === "play") draw();
+}
+function closeCodex() {
+  if (codexReturnScreen === "play" && match) {
+    const over = ended();
+    button("reopen-result").hidden = !over;
+    showScreen("play", over ? button("reopen-result") : codexInvoker ?? button("menu"));
+    draw();
+  } else {
+    showScreen(codexReturnScreen === "play" ? "start" : codexReturnScreen, codexInvoker);
+  }
+  codexInvoker = undefined;
 }
 function selectRuleEffect(effect: EffectChoice) {
   selectedEffectChoice = effect;
   for (const item of ruleChips) {
-    item.setAttribute("aria-selected", String(item.dataset.effectChoice === effect));
+    const active = item.dataset.effectChoice === effect;
+    item.setAttribute("aria-selected", String(active));
+    item.tabIndex = active ? 0 : -1;
   }
+  const summary = get("rule-summary");
+  const hints = { auto: "ruleAutoHint", swap: "ruleSwapHint", slide: "ruleSlideHint", double: "ruleDoubleHint" } as const;
+  summary.textContent = t(hints[effect]);
+  summary.setAttribute("aria-labelledby", `effect-${effect}`);
 }
 function launchGameWithEffect(effect: "swap" | "slide" | "double") {
   pauseCodexVideo();
-  closePrologue(false);
   selectRuleEffect(effect);
   void startLocal("bot");
 }
-function showScreen(active: keyof typeof screens, focus?: HTMLElement) {
-  const enteringStart = active === "start" && host.dataset.screen !== "start";
+function showScreen(active: Screen, focus?: HTMLElement) {
+  const entering = host.dataset.screen !== active;
+  if (entering) closePanels();
   if (active !== "codex") pauseCodexVideo();
-  if (active !== "start") {
-    stopLobbyCinematic();
-    clearInterval(showcaseTimer);
-  }
+  if (active !== "start") stopLobbyCinematic();
   for (const [key, node] of Object.entries(screens))
     node.hidden = key !== active;
   host.dataset.screen = active;
+  const viewport = get("viewport");
+  if (active === "play" && viewport.parentElement !== get("match-board-mount")) {
+    get("match-board-mount").prepend(viewport);
+  } else if (active === "start" && viewport.parentElement !== get("start-board-mount")) {
+    get("start-board-mount").append(viewport);
+  }
+  viewport.setAttribute("aria-hidden", String(active !== "play"));
   button("menu").hidden = active !== "play";
   get("board-grid").inert = active !== "play";
   get("board-grid").hidden = active !== "play";
@@ -184,15 +248,16 @@ function showScreen(active: keyof typeof screens, focus?: HTMLElement) {
     clearToast();
     audio.setMusicMood(preferences.lobbySound ? "lobby" : "off");
   }
-  focus?.focus({ preventScroll: true });
-  if (enteringStart) {
-    startShowcaseCycle();
-    void showPreview();
+  if (entering) screens[active].scrollTop = 0;
+  const defaultFocus = { start: "start", mode: "local-mode", online: "quick", lobby: "cancel-online", play: "menu", codex: "codex-back" };
+  if (focus || entering) {
+    const target = focus?.getClientRects().length ? focus : get(defaultFocus[active]);
+    target.focus({ preventScroll: true });
   }
+  if (active === "start" && entering) void showPreview();
 }
-function openPanel(id: string) {
-  if (document.querySelector("dialog[open]")) return;
-  dialog(id).showModal();
+function openPanel(id: string, invoker?: HTMLElement) {
+  panels.open(dialog(id), invoker);
   updateLobbyCinematic();
 }
 const noticeTitles: Partial<Record<CopyKey, CopyKey>> = {
@@ -220,35 +285,23 @@ function toast(key: CopyKey) {
   clearTimeout(toastTimer);
   toastTimer = window.setTimeout(clearToast, 4200);
 }
-let fxFlashTimer = 0;
 function hideFxCallout() {
   clearTimeout(fxCalloutTimer);
-  clearTimeout(fxFlashTimer);
   const el = get("fx-callout");
   el.classList.remove("active");
   el.hidden = true;
-  delete screens.play.dataset.fxFlash;
 }
 function showFxCallout(key: CopyKey, tone: "accent" | "sage" | "crimson" = "accent") {
   if (reducedMotion.matches || host.dataset.screen !== "play") return;
   const el = get("fx-callout");
   el.textContent = t(key);
   el.dataset.tone = tone;
+  if (match && (key === "fxShiftGo" || key === "fxShiftLock")) el.dataset.shiftEffect = match.effect;
+  else delete el.dataset.shiftEffect;
   el.hidden = false;
   el.classList.remove("active");
   void el.offsetWidth;
   el.classList.add("active");
-  delete screens.play.dataset.fxFlash;
-  void screens.play.offsetWidth;
-  screens.play.dataset.fxFlash = tone;
-  const hud = get("turn-hud");
-  hud.classList.remove("hud-pop");
-  void hud.offsetWidth;
-  hud.classList.add("hud-pop");
-  clearTimeout(fxFlashTimer);
-  fxFlashTimer = window.setTimeout(() => {
-    delete screens.play.dataset.fxFlash;
-  }, 560);
   clearTimeout(fxCalloutTimer);
   fxCalloutTimer = window.setTimeout(() => {
     el.classList.remove("active");
@@ -289,12 +342,8 @@ function showStartSplash() {
 function showDoubleBeatSplash() {
   triggerSplash(t("doubleBeatTitle"), t("doubleBeatDetail"), "clash", 2000);
 }
-function isPrologueOpen() {
-  return !get("prologue-overlay").hidden;
-}
 function renderPrologueCard() {
-  const overlay = get("prologue-overlay");
-  if (overlay.hidden) return;
+  if (!dialog("prologue-overlay").open) return;
   const lang = preferences.language;
   const chapter = STORY_CHAPTERS[prologueStep] ?? STORY_CHAPTERS[0];
   const art = get<HTMLImageElement>("prologue-art");
@@ -316,97 +365,56 @@ function renderPrologueCard() {
   get("prologue-note").textContent = `“${chapter.note[lang]}” — Aurel Maren`;
   button("prologue-prev").hidden = prologueStep === 0;
   const launchBtn = button("prologue-launch");
+  const inMatch = host.dataset.screen === "codex" && codexReturnScreen === "play";
+  launchBtn.hidden = inMatch;
   launchBtn.textContent = chapter.launchCta[lang];
   launchBtn.dataset.launchEffect = chapter.launchEffect;
   const action = button("prologue-action");
   action.textContent = t(
-    prologueStep === STORY_CHAPTERS.length - 1 ? "prologueBegin" : "prologueContinue",
+    prologueStep === STORY_CHAPTERS.length - 1 ? inMatch ? "close" : "prologueBegin" : "prologueContinue",
   );
-  text.classList.remove("entering");
-  void text.offsetWidth;
-  text.classList.add("entering");
   const dots = get("prologue-dots").children;
   for (let i = 0; i < dots.length; i++) {
     dots[i].classList.toggle("active", i === prologueStep);
     dots[i].classList.toggle("done", i < prologueStep);
   }
 }
-function schedulePrologueAdvance() {
-  clearTimeout(prologueTimer);
-}
-function openPrologue(fromUser = false, startStep = 0) {
-  const overlay = get("prologue-overlay");
+function openPrologue(startStep = 0) {
   prologueStep = Math.max(0, Math.min(STORY_CHAPTERS.length - 1, startStep));
-  overlay.hidden = false;
-  stopLobbyCinematic();
+  pauseCodexVideo();
+  openPanel("prologue-overlay");
   renderPrologueCard();
-  if (fromUser) void audio.unlock().then(() => audio.prologueChime()).catch(() => {});
-  button("prologue-action").focus({ preventScroll: true });
-}
-function closePrologue(restoreFocus = true) {
-  clearTimeout(prologueTimer);
-  const overlay = get("prologue-overlay");
-  if (overlay.hidden) return;
-  overlay.hidden = true;
-  if (!preferences.prologueSeen) {
-    preferences.prologueSeen = true;
-    savePreferences(preferences);
-  }
-  updateLobbyCinematic();
-  if (restoreFocus && host.dataset.screen === "start") button("start").focus({ preventScroll: true });
+  void audio.unlock().then(() => audio.prologueChime()).catch(() => {});
 }
 function advancePrologue() {
-  if (!isPrologueOpen()) return;
   if (prologueStep < STORY_CHAPTERS.length - 1) {
     prologueStep++;
     renderPrologueCard();
+    dialog("prologue-overlay").scrollTop = 0;
+  } else if (host.dataset.screen === "codex" && codexReturnScreen === "play") {
+    dialog("prologue-overlay").close();
   } else {
-    closePrologue(false);
     showScreen("mode", button("local-mode"));
   }
 }
 function retreatPrologue() {
-  if (!isPrologueOpen() || prologueStep <= 0) return;
+  if (prologueStep <= 0) return;
   prologueStep--;
   renderPrologueCard();
+  dialog("prologue-overlay").scrollTop = 0;
+  if (prologueStep === 0) button("prologue-action").focus({ preventScroll: true });
 }
-const SHOWCASE_ORDER: ("swap" | "slide" | "clash")[] = ["swap", "slide", "clash"];
 function setShowcaseMode(next: "swap" | "slide" | "clash") {
   showcaseMode = next;
   const container = get("shift-showcase");
   container.dataset.showcase = next;
-  for (const tab of container.querySelectorAll<HTMLButtonElement>("[data-showcase-tab]")) {
-    tab.setAttribute("aria-selected", String(tab.dataset.showcaseTab === next));
-  }
-  const idx = SHOWCASE_ORDER.indexOf(next);
-  get("showcase-index").textContent = `0${idx + 1}`;
-  const tagKey: Record<typeof next, CopyKey> = {
-    swap: "showcaseTagSwap",
-    slide: "showcaseTagSlide",
-    clash: "showcaseTagClash",
-  };
-  get("showcase-tag").textContent = t(tagKey[next]);
+  get("showcase-panel").setAttribute("aria-labelledby", `preview-${next}`);
   const captionKey: Record<typeof next, CopyKey> = {
     swap: "showcaseCaptionSwap",
     slide: "showcaseCaptionSlide",
     clash: "showcaseCaptionClash",
   };
   get("showcase-caption").textContent = t(captionKey[next]);
-}
-function stepShowcase(delta: number) {
-  const idx = SHOWCASE_ORDER.indexOf(showcaseMode);
-  const next = SHOWCASE_ORDER[(idx + delta + SHOWCASE_ORDER.length) % SHOWCASE_ORDER.length];
-  setShowcaseMode(next);
-  startShowcaseCycle();
-}
-function startShowcaseCycle() {
-  clearInterval(showcaseTimer);
-  if (reducedMotion.matches || host.dataset.screen !== "start") return;
-  showcaseTimer = window.setInterval(() => {
-    if (host.dataset.screen !== "start" || document.hidden || document.querySelector("dialog[open]")) return;
-    const next = SHOWCASE_ORDER[(SHOWCASE_ORDER.indexOf(showcaseMode) + 1) % SHOWCASE_ORDER.length];
-    setShowcaseMode(next);
-  }, 5600);
 }
 function resetSimultaneousState() {
   localPendingWhite = undefined;
@@ -432,7 +440,7 @@ const cameraSide = (): Color => {
   return watching ? "w" : ownColor;
 };
 const mayPlay = (over = ended()) => {
-  if (!match || watching || busy || over) return false;
+  if (host.dataset.screen !== "play" || !match || watching || busy || over) return false;
   if (mode === "online") {
     if (
       status !== "connected" ||
@@ -455,14 +463,18 @@ const mayPlay = (over = ended()) => {
 
 function drawSimultaneousBanner(over: boolean) {
   const banner = get("simultaneous-banner");
+  const challenge = mode === "challenge";
+  const simultaneous = Boolean(match?.isSimultaneousTurn());
   const active = Boolean(
     match &&
       !over &&
-      match.isSimultaneousTurn() &&
+      (simultaneous || challenge) &&
       (mode === "online" ? room?.phase === "playing" : localReady),
   );
+  banner.toggleAttribute("data-challenge", challenge);
   banner.hidden = !active;
   if (!active || !match) return;
+  get("simultaneous-locks").hidden = !simultaneous;
   const handoff = button("simultaneous-handoff");
   const lockW = get("lock-w");
   const lockB = get("lock-b");
@@ -474,13 +486,24 @@ function drawSimultaneousBanner(over: boolean) {
   } else if (mode === "bot") {
     wLocked = ownColor === "b" && Boolean(botSimultaneousReply);
     bLocked = ownColor === "w" && Boolean(botSimultaneousReply);
+  } else if (challenge) {
+    bLocked = simultaneous;
   } else {
     wLocked = Boolean(room?.simultaneous?.w || (ownColor === "w" && onlineSimultaneousLocked));
     bLocked = Boolean(room?.simultaneous?.b || (ownColor === "b" && onlineSimultaneousLocked));
   }
   lockW.dataset.locked = String(wLocked);
   lockB.dataset.locked = String(bLocked);
-  if (mode === "local" && localHandoffWaiting) {
+  for (const [lock, side, locked] of [[lockW, "whiteSide", wLocked], [lockB, "blackSide", bLocked]] as const) {
+    const label = `${t(side)} · ${t(locked ? "moveLocked" : "moveUnlocked")}`;
+    lock.title = label;
+    lock.setAttribute("aria-label", label);
+  }
+  if (challenge) {
+    handoff.hidden = true;
+    get("simultaneous-title").textContent = t(simultaneous ? "challengeClash" : "challengeCapture");
+    get("simultaneous-detail").textContent = t(simultaneous ? "challengeClashHint" : "challengeCaptureHint");
+  } else if (mode === "local" && localHandoffWaiting) {
     get("simultaneous-title").textContent = t("simultaneousHandoffTitle");
     get("simultaneous-detail").textContent = t("simultaneousHandoffBody");
     handoff.textContent = t("simultaneousHandoffAction");
@@ -505,6 +528,7 @@ function drawSimultaneousBanner(over: boolean) {
 function draw(keepTarget = false) {
   if (!match) return;
   const { chess, pending, plies, effect } = match;
+  const challenge = mode === "challenge";
   const simultaneous = match.isSimultaneousTurn();
   const side = activePlaySide();
   const over = ended();
@@ -537,35 +561,39 @@ function draw(keepTarget = false) {
       : over
         ? t("draw")
         : simultaneous
-          ? t("simultaneousTurn")
+          ? t("simultaneousLabel")
           : bot.thinking && chess.turn() !== ownColor
             ? t("thinking")
             : t(chess.turn() === "w" ? "whiteTurn" : "blackTurn") +
             (king ? " · " + t("check") : "");
   get("rule").textContent =
     t("sharedShift") + " · " + t(effect) + " · " + t(match.mode);
-  get("location").textContent = t(visualTheme());
+  const map = visualTheme();
+  host.dataset.setting = map;
+  get("location").textContent = t(map);
   get("match-identity").textContent =
-    mode === "local"
+    challenge ? t("shiftChallenge") : mode === "local"
       ? t("localMode")
       : (mode === "bot"
           ? t("botMode") + " · " + t(difficulty)
           : t("roomCode") + " " + room?.code) +
         " · " +
         t(watching ? "watching" : ownColor === "w" ? "yourWhite" : "yourBlack");
-  drawShift(match, t, message, pending, over);
+  drawShift(match, t, message, pending, over, undefined, challenge);
   drawSimultaneousBanner(over);
   if (host.dataset.screen === "play") {
     audio.setMusicMood(
       over
-        ? "lobby"
+        ? "off"
         : simultaneous || Boolean(pending) || Boolean(king)
           ? "tension"
           : "calm",
     );
   }
   if (
+    host.dataset.screen === "play" &&
     simultaneous &&
+    !challenge &&
     !over &&
     !busy &&
     (mode === "online" ? room?.phase === "playing" : localReady) &&
@@ -576,7 +604,7 @@ function draw(keepTarget = false) {
   } else if (!simultaneous) {
     lastDoubleBeatPlies = -1;
   }
-  drawPlayers(match, side, over, t);
+  drawPlayers(match, side, over, t, mode === "local" || watching ? undefined : ownColor, !challenge);
   const previous = keepTarget ? targetPicker.value : "";
   const possible = new Set(legal.map((m) => m.from));
   picker.replaceChildren(new Option(t("pickPiece"), ""));
@@ -593,21 +621,19 @@ function draw(keepTarget = false) {
   targetPicker.disabled = !playable || !squares.length;
   button("confirm-move").disabled =
     targetPicker.disabled || !targetPicker.value;
-  get("log").replaceChildren(
-    ...match.log.map((entry, i) => {
-      const li = document.createElement("li");
-      li.textContent =
-        i +
-        1 +
-        ". " +
-        (entry === "shift-skipped" ? t("shiftSkippedLog") : entry);
-      return li;
-    }),
-  );
-  button("resign").hidden = button("new-game").hidden = watching;
+  const moves = match.log.map((entry, index) => {
+    const row = document.createElement("li");
+    row.textContent = `${index + 1}. ${entry === "shift-skipped" ? t("shiftSkippedLog") : entry}`;
+    return row;
+  });
+  get("log").replaceChildren(...moves);
+  get("inline-log").replaceChildren(...moves.slice(-5).map((row) => row.cloneNode(true)));
+  get("history-empty").hidden = get("inline-log-empty").hidden = moves.length > 0;
+  button("new-game").hidden = watching;
+  button("resign").hidden = watching || challenge;
   button("resign").disabled = over || busy || (mode === "online" && room?.phase !== "playing");
   button("new-game").disabled = busy || (mode === "online" && room?.phase !== "playing");
-  button("undo").hidden = mode === "online";
+  button("undo").hidden = mode === "online" || challenge;
   button("undo").disabled = !canUndo();
   boardGrid.draw(chess, {
     side: cameraSide(), activeSide: side, playable, selected, lastMove,
@@ -638,6 +664,7 @@ function drawProfile() {
   get("bot-rating-tag").textContent = `${t("ratedBadge")} · ${t("eloLabel")} ${BOT_RATINGS[selectedDiff]}`;
 }
 function resultTitle(winner: Color | null) {
+  if (mode === "challenge") return t(winner === "w" ? "challengeCleared" : "challengeMissed");
   return t(
     winner === null ? "draw" : winner === "w" ? "whiteWins" : "blackWins",
   );
@@ -657,7 +684,7 @@ function playOutcome() {
   } else audio.defeat();
 }
 function ensureResultRecorded() {
-  if (!match || !ended() || !currentMatchId) return undefined;
+  if (!match || mode === "challenge" || !ended() || !currentMatchId) return undefined;
   const winColor = winner();
   const outcome =
     winColor === null ? "draw" : winColor === ownColor ? "win" : "loss";
@@ -679,10 +706,15 @@ function ensureResultRecorded() {
   return currentMatchElo;
 }
 function drawResult() {
+  const challenge = mode === "challenge";
+  const cleared = challenge && winner() === "w";
   const elo = ensureResultRecorded();
   get("result-title").textContent = resultTitle(winner());
   get("result-detail").textContent =
-    forcedResult?.reason === "left"
+    challenge
+      ? t(cleared ? "challengeClearedDetail" : forcedResult?.reason === "missed-clash"
+        ? "challengeMissedClash" : "challengeMissedCapture")
+      : forcedResult?.reason === "left"
       ? t("opponentLeft")
       : forcedResult?.reason === "resigned"
         ? t("resigned")
@@ -696,6 +728,7 @@ function drawResult() {
                 ? t("drawReason")
                 : t("finished");
   const epilogues: readonly CopyKey[] = ["epilogue1", "epilogue2", "epilogue3"];
+  get("result-lore").hidden = challenge;
   get("result-lore").textContent = t(epilogues[(generation + (match?.plies ?? 0)) % epilogues.length]);
   const ratingBox = get("result-rating");
   const unratedBox = get("result-unrated");
@@ -712,18 +745,20 @@ function drawResult() {
       .replace("{n}", String(elo.opponentRating ?? 1200));
   } else {
     ratingBox.hidden = true;
-    unratedBox.hidden = false;
+    unratedBox.hidden = challenge;
     unratedBox.textContent = t(watching ? "unratedSpectateNote" : "unratedLocalNote");
   }
   button("result-undo").hidden = !canUndo();
+  button("challenge-full-match").hidden = !cleared;
   button("rematch").hidden = watching;
+  button("rematch").classList.toggle("primary", !cleared);
   button("rematch").disabled =
     mode === "online" &&
     (!room?.players.every((p) => p.connected) ||
       room.players.length < 2 ||
       Boolean(room.players.find((p) => p.color === ownColor)?.rematch));
   button("rematch").textContent = t(
-    button("rematch").disabled ? "waitingRematch" : "rematch",
+    challenge ? "challengeRetry" : button("rematch").disabled ? "waitingRematch" : "rematch",
   );
 }
 function showResult() {
@@ -731,22 +766,18 @@ function showResult() {
   hideBriefing();
   button("reopen-result").hidden = true;
   drawResult();
+  if (host.dataset.screen === "codex" && codexReturnScreen === "play") return;
   if (dialog("result-dialog").open) return;
   closePanels();
-  dialog("result-dialog").showModal();
+  openPanel("result-dialog");
 }
 function drawBriefing() {
   if (!match) return;
   const theme = visualTheme();
   const map = t(theme);
   const timing = t(match.mode);
-  const flavor = t(theme === "library" ? "libraryFlavor" : "parkFlavor");
-  const loreKey = `${match.effect}Lore` as CopyKey;
   for (const panel of ["briefing", "shift-rules"]) {
     get(`${panel}-title`).textContent = "SHIFT · " + t(match.effect);
-    get(`${panel}-lore-tag`).textContent = t(loreKey);
-    get(`${panel}-lore`).textContent = flavor;
-    get(`${panel}-map`).textContent = map + " · " + timing;
     get(`${panel}-badge-map`).textContent = map;
     get(`${panel}-badge-timing`).textContent = timing;
     get(`${panel}-effect`).textContent = t(`${match.effect}Text`);
@@ -755,21 +786,22 @@ function drawBriefing() {
 function showBriefing() {
   drawBriefing();
   updateBriefingStatus();
-  if (!dialog("briefing").open) dialog("briefing").showModal();
+  openPanel("briefing");
 }
 function updateBriefingStatus() {
   const disconnected = mode === "online" && status !== "connected";
   const accepted = mode === "online" &&
     (acceptSent || Boolean(room?.players.find((p) => p.id === playerId)?.accepted));
-  button("accept-shift").disabled = accepted || disconnected;
+  button("accept-shift").disabled = matchFullscreenPending || accepted || disconnected;
   const waiting = get("briefing-status");
-  waiting.hidden = !accepted && !disconnected;
+  waiting.hidden = !matchFullscreenPending && !accepted && !disconnected;
   waiting.dataset.status = disconnected ? status : "";
-  waiting.textContent = disconnected ? t(status) : accepted ? t("waitingAccept") : "";
+  waiting.textContent = disconnected ? t(status)
+    : matchFullscreenPending ? t("enteringFullscreen") : accepted ? t("waitingAccept") : "";
 }
 function labelIcon(control: HTMLElement, label: string) {
   control.setAttribute("aria-label", label);
-  control.dataset.hint = label;
+  control.title = label;
 }
 function drawSound() {
   const control = button("sound");
@@ -778,8 +810,22 @@ function drawSound() {
 }
 function drawFullscreen() {
   const active = Boolean(document.fullscreenElement);
+  const label = t(active ? "exitFullscreen" : "enterFullscreen");
   button("fullscreen").dataset.active = String(active);
-  get("fullscreen-action").textContent = t(active ? "exitFullscreen" : "enterFullscreen");
+  get("fullscreen-action").textContent = label;
+  const boardControl = button("play-fullscreen");
+  boardControl.dataset.active = String(active);
+  labelIcon(boardControl, label);
+  boardControl.title = `${label} (F)`;
+  drawBoardFocus();
+}
+function drawBoardFocus() {
+  const focused = boardFocusOverride ?? (mode === "challenge" || mobileTouch.matches || Boolean(document.fullscreenElement));
+  screens.play.dataset.boardFocus = String(focused);
+  const control = button("board-focus");
+  control.setAttribute("aria-pressed", String(focused));
+  control.title = t(focused ? "showSidebar" : "hideSidebar");
+  stage?.setBoardFocus(focused);
 }
 function translate() {
   document.documentElement.lang = preferences.language;
@@ -799,6 +845,8 @@ function translate() {
   const initialStatus = document.getElementById("initial-loader-status");
   if (initialStatus) initialStatus.textContent = t("loading");
   setShowcaseMode(showcaseMode);
+  selectRuleEffect(selectedEffectChoice);
+  drawPreviewControl();
   if (get("settings-notice").textContent) {
     get("settings-notice").textContent = t("fullscreenUnavailable");
   }
@@ -816,6 +864,7 @@ function ensureStage() {
     get<HTMLProgressElement>("loading-progress").value = 1;
     const scene = new Stage(get("viewport"));
     stage = scene;
+    scene.setBoardFocus(screens.play.dataset.boardFocus === "true");
     scene.onSquare = (s, keepSelected) => void choose(s, keepSelected);
     applyStagePreferences();
     scene.canvas.setAttribute("aria-hidden", "true");
@@ -835,56 +884,44 @@ function useFlatBoard() {
   get("viewport").dataset.flatBoard = "true";
   stage?.suspend();
   stage = undefined;
+  drawPreviewControl();
   frameMatch();
   draw();
   if (host.dataset.screen === "play") toast("webgl");
 }
-function setInitialLoader(percent: number, statusText?: string) {
-  const bar = document.getElementById("initial-progress-bar");
-  const status = document.getElementById("initial-loader-status");
-  if (bar) bar.style.width = `${percent}%`;
-  if (status && statusText) status.textContent = statusText;
-}
-
 function dismissInitialLoader() {
   const loader = document.getElementById("initial-loader");
-  if (!loader || loader.classList.contains("loaded")) return;
-  setInitialLoader(100);
-  loader.classList.add("loaded");
-  setTimeout(() => loader.remove(), 450);
-  if (
-    host.dataset.screen === "start" &&
-    !preferences.prologueSeen &&
-    !navigator.webdriver &&
-    !match
-  ) {
-    openPrologue(false);
-  }
+  loader?.classList.add("loaded");
+  setTimeout(() => loader?.remove(), 170);
 }
 
 function renderLobbyBoard(scene: Stage) {
   scene.setSetting(visualTheme());
-  scene.sync(new Chess(cinematicPosition).board());
+  scene.sync(new Chess(previewPosition).board());
   scene.frame("w");
   scene.setPresentation(true);
 }
 
 async function showPreview() {
+  const scene = await ensureStage();
+  if (!scene || host.dataset.screen !== "start" || match || lobbyCinematic) return;
   try {
-    setInitialLoader(40);
-    const scene = await ensureStage();
-    setInitialLoader(85);
-    if (!scene || host.dataset.screen !== "start" || match || lobbyCinematic) {
-      dismissInitialLoader();
-      return;
-    }
     renderLobbyBoard(scene);
-    updateLobbyCinematic();
-    dismissInitialLoader();
   } catch {
-    dismissInitialLoader();
-    toast("webgl");
+    useFlatBoard();
+    return;
   }
+  drawPreviewControl();
+  updateLobbyCinematic();
+}
+
+function drawPreviewControl() {
+  get("start-board-mount").toggleAttribute("data-live", Boolean(stage));
+  get("preview-label").textContent = t(stage ? "boardPreview" : "boardStill");
+  const control = button("preview-motion");
+  control.hidden = !stage || reducedMotion.matches;
+  control.textContent = previewPaused ? "▶" : "Ⅱ";
+  labelIcon(control, t(previewPaused ? "playPreview" : "pausePreview"));
 }
 
 function stopLobbyCinematic() {
@@ -899,8 +936,8 @@ function stopLobbyCinematic() {
 }
 
 function updateLobbyCinematic() {
-  if (!stage || host.dataset.screen !== "start" || reducedMotion.matches ||
-      document.hidden || document.querySelector("dialog[open]") || isPrologueOpen()) {
+  if (!stage || host.dataset.screen !== "start" || reducedMotion.matches || previewPaused ||
+      document.hidden || panels.top) {
     stopLobbyCinematic();
     return;
   }
@@ -941,6 +978,7 @@ async function prepare() {
     scene?.setPresentation(false);
     scene?.setSetting(visualTheme());
     scene?.sync(current.chess.board());
+    drawBoardFocus();
     frameMatch();
     audio.stopEffects();
     void audio.enable(visualTheme()).catch(() => {});
@@ -958,14 +996,15 @@ async function prepare() {
     get("loading").hidden = true;
   }
 }
-async function startLocal(next: "local" | "bot") {
+async function startLocal(next: LocalMode) {
   if (loading) return;
+  const challenge = next === "challenge";
   generation++;
   resetBot();
   resetSimultaneousState();
   hideStartSplash();
   button("reopen-result").hidden = true;
-  currentMatchId = `${next}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  currentMatchId = challenge ? "" : `${next}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   currentMatchElo = undefined;
   mode = next;
   watching = false;
@@ -976,13 +1015,13 @@ async function startLocal(next: "local" | "bot") {
   room = undefined;
   difficulty = get<HTMLSelectElement>("difficulty").value as Difficulty;
   const color = select("bot-color").value;
-  ownColor = next === "local" ? "w" : color === "random"
+  ownColor = next !== "bot" ? "w" : color === "random"
     ? (Math.random() < 0.5 ? "w" : "b")
     : color === "b" ? "b" : "w";
   if (next === "bot") bot.warm();
   const previousEffect = match?.effect;
-  setting = Math.random() < 0.5 ? "park" : "library";
-  match = new Match(
+  setting = challenge ? "library" : Math.random() < 0.5 ? "park" : "library";
+  match = challenge ? Match.restore(shiftChallenge.start) : new Match(
     "periodic",
     pickMatchEffect({
       choice: selectedEffectChoice,
@@ -995,12 +1034,16 @@ async function startLocal(next: "local" | "bot") {
   busy = false;
   closePanels();
   if (!(await prepare())) return;
-  showBriefing();
+  if (challenge) {
+    localReady = true;
+    draw();
+    audio.shiftWarning();
+  } else showBriefing();
 }
 
 function startLocalClock() {
   const current = match;
-  if (!current || mode === "online" || !localReady || ended()) return;
+  if (!current || mode === "online" || mode === "challenge" || !localReady || ended()) return;
   const plies = current.plies;
   const clockSide = current.isSimultaneousTurn() ? activePlaySide() : current.chess.turn();
   turnClock.show(clockSide, turnTimeMs, turnTimeMs, true, () => {
@@ -1037,8 +1080,10 @@ async function animateShiftAndMorph(
   if (shift) {
     if (match) drawShift(match, t, message, shift, false, beforeShift);
     showFxCallout("fxShiftGo", "sage");
-    audio.shiftExecute(preferences.speed === "fast" ? 0.58 : 1);
-    if (stage === scene) await scene?.shift(shift, pair => audio.shiftLand(pair));
+    const speed = preferences.speed === "fast" ? 0.58 : 1;
+    audio.shiftExecute(speed, shift.effect);
+    if (scene) await scene.shift(shift, pair => audio.shiftLand(pair));
+    else shift.pairs.forEach((_, pair) => audio.shiftLand(pair, speed * (0.34 + pair * 0.17)));
     if (generation !== activeGeneration) return;
     if (finalBoard && stage === scene) scene?.sync(finalBoard);
     if (settlement.morphedSquares?.length) {
@@ -1166,6 +1211,10 @@ async function executeSimultaneous(white: MoveInput, black: MoveInput) {
     );
     if (match !== current) return;
     stage?.sync(finalBoard);
+    if (mode === "challenge" && (!outcome.clash || !outcome.applied ||
+      !outcome.morphedSquares.includes(shiftChallenge.capture.from))) {
+      forcedResult = { winner: "b", reason: "missed-clash" };
+    }
     if (mode === "local" && preferences.localFlip && !ended()) {
       host.dataset.facing = cameraSide();
       if (!flatBoard && stage) {
@@ -1215,6 +1264,11 @@ async function makeMove(from: Square, to: Square, promotion?: string) {
     await animateMove(move, settlement, beforeShift, finalBoard);
     if (match !== current) return;
     stage?.sync(finalBoard);
+    if (mode === "challenge") {
+      const goal = shiftChallenge.capture;
+      const cleared = move.from === goal.from && move.to === goal.to && move.captured === "q";
+      forcedResult = { winner: cleared ? "w" : "b", reason: cleared ? "cleared" : "missed-capture" };
+    }
     if (mode === "local" && preferences.localFlip && !ended()) {
       host.dataset.facing = cameraSide();
       if (!flatBoard && stage) {
@@ -1250,7 +1304,7 @@ function undoIndex() {
   return -1;
 }
 function canUndo() {
-  return Boolean(match && !busy && mode !== "online" && undoIndex() >= 0);
+  return Boolean(match && !busy && (mode === "local" || mode === "bot") && undoIndex() >= 0);
 }
 function undoMove() {
   if (!canUndo()) return;
@@ -1304,7 +1358,7 @@ async function choose(square: Square, keepSelected = false) {
     busy = true;
     const p = dialog("promotion");
     p.returnValue = "";
-    p.showModal();
+    openPanel("promotion");
     promotion = await new Promise<string>((resolve) =>
       p.addEventListener("close", () => resolve(p.returnValue), { once: true }),
     );
@@ -1317,6 +1371,11 @@ async function choose(square: Square, keepSelected = false) {
   }
   if (match.isSimultaneousTurn()) {
     const moveChoice: MoveInput = { from, to: square, promotion };
+    if (mode === "challenge") {
+      audio.lockMove();
+      await executeSimultaneous(moveChoice, shiftChallenge.reply);
+      return;
+    }
     if (mode === "online") {
       if (
         network?.send({
@@ -1419,6 +1478,7 @@ function leaveGame() {
   stage?.setInteraction(false);
   audio.stopAmbience();
   audio.stopEffects();
+  triedMatchFullscreen = false;
   showScreen("start", button("start"));
 }
 function drawLobby() {
@@ -1477,6 +1537,9 @@ async function receiveRoom(packet: RoomPacket, receivedAt: number) {
     return;
   }
   if (!next.state) return;
+  currentMatchId = next.matchId
+    ? `online:${next.matchId}`
+    : `online:${next.code}:${next.state.mode}:${next.state.effect}:${next.players.map((p) => `${p.id}:${p.color}`).join("|")}`;
   if (next.phase === "briefing") {
     if (old?.phase !== "briefing" || !match) {
       generation++;
@@ -1487,7 +1550,6 @@ async function receiveRoom(packet: RoomPacket, receivedAt: number) {
       message = undefined;
       currentMatchElo = undefined;
       button("reopen-result").hidden = true;
-      currentMatchId = `online:${next.code}:${next.state.mode}:${next.state.effect}:${next.players.map((p) => `${p.id}:${p.color}`).join("|")}`;
       closePanels();
       match = Match.restore(next.state);
       setting = next.setting;
@@ -1499,9 +1561,6 @@ async function receiveRoom(packet: RoomPacket, receivedAt: number) {
   }
   hideBriefing();
   const enteringPlay = old?.phase === "briefing" && next.phase === "playing";
-  if (!currentMatchId) {
-    currentMatchId = `online:${next.code}:${next.state.mode}:${next.state.effect}:${next.players.map((p) => `${p.id}:${p.color}`).join("|")}`;
-  }
   if (packet.automatic) {
     dialog("promotion").close();
     toast("automaticMove");
@@ -1664,11 +1723,12 @@ function connectOnline(type: "quick" | "create" | "join" | "watch") {
 }
 
 button("start").onclick = () => showScreen("mode", button("local-mode"));
-button("start-lore").onclick = () => openPrologue(true, 0);
+button("try-shift").onclick = () => void startLocal("challenge");
+button("start-lore").onclick = () => openPrologue();
 button("open-codex").onclick = () => openCodex("overview");
 button("help-open-codex").onclick = () => openCodex("overview");
-button("codex-back").onclick = () => showScreen("start", button("start"));
-button("codex-open-story").onclick = () => openPrologue(true, 0);
+button("codex-back").onclick = closeCodex;
+button("codex-open-story").onclick = () => openPrologue();
 button("codex-play-now").onclick = () => showScreen("mode", button("local-mode"));
 const codexTabs = [...host.querySelectorAll<HTMLButtonElement>("[data-codex-tab]")];
 bindRovingTablist(codexTabs, (tab) => {
@@ -1696,19 +1756,21 @@ get("codex-body").addEventListener("click", (event) => {
   }
   const readBtn = target.closest<HTMLElement>("[data-codex-chapter-read]");
   if (readBtn) {
-    openPrologue(true, Number(readBtn.dataset.codexChapterRead) || 0);
+    openPrologue(Number(readBtn.dataset.codexChapterRead) || 0);
     return;
   }
   if (target.closest("[data-codex-goto-mode]")) {
     showScreen("mode", button("local-mode"));
   }
 });
-get("shift-showcase").addEventListener("click", (event) => {
-  const scene = (event.target as HTMLElement).closest<HTMLElement>("[data-showcase-open]");
-  if (!scene) return;
-  openCodex((scene.dataset.showcaseOpen as CodexPageId) || "swap");
-});
-button("prologue-skip").onclick = () => closePrologue(true);
+button("showcase-details").onclick = () => openCodex(showcaseMode);
+button("preview-motion").onclick = () => {
+  previewPaused = !previewPaused;
+  drawPreviewControl();
+  updateLobbyCinematic();
+  if (previewPaused && stage) renderLobbyBoard(stage);
+};
+button("prologue-skip").onclick = () => dialog("prologue-overlay").close();
 button("prologue-prev").onclick = retreatPrologue;
 button("prologue-watch-video").onclick = () => openCodex("overview");
 button("prologue-launch").onclick = () => {
@@ -1716,18 +1778,21 @@ button("prologue-launch").onclick = () => {
   launchGameWithEffect(effect);
 };
 button("prologue-action").onclick = advancePrologue;
-get("prologue-overlay").addEventListener("click", (event) => {
-  if ((event.target as HTMLElement).closest(".prologue-stage")) return;
-  if ((event.target as HTMLElement).closest("#prologue-skip")) return;
-  advancePrologue();
-});
 button("mode-back").onclick = () => showScreen("start", button("start"));
 button("local-mode").onclick = () => void startLocal("local");
-button("online-mode").onclick = () => showScreen("online", get("player-name"));
+button("online-mode").onclick = () => showScreen("online");
+button("online-mode").hidden = !onlineAvailable;
 button("start-bot").onclick = () => void startLocal("bot");
 dialog("briefing").addEventListener("cancel", (event) => event.preventDefault());
 button("briefing-leave").onclick = leaveGame;
-button("accept-shift").onclick = () => {
+button("accept-shift").onclick = async () => {
+  const current = match;
+  const fullscreenRequest = preferMatchFullscreen();
+  if (fullscreenRequest) {
+    updateBriefingStatus();
+    await fullscreenRequest;
+    if (match !== current || !dialog("briefing").open) return;
+  }
   if (mode === "online") {
     acceptSent = network?.send({ type: "accept" }) ?? false;
     updateBriefingStatus();
@@ -1759,7 +1824,11 @@ button("simultaneous-handoff").onclick = async () => {
 };
 button("result-inspect").onclick = () => {
   dialog("result-dialog").close();
-  if (ended()) button("reopen-result").hidden = false;
+  if (ended()) {
+    const reopen = button("reopen-result");
+    reopen.hidden = false;
+    requestAnimationFrame(() => { if (!panels.top && !reopen.hidden) reopen.focus(); });
+  }
 };
 button("reopen-result").onclick = () => {
   if (ended()) showResult();
@@ -1775,23 +1844,12 @@ input("player-name").addEventListener("change", () => {
 });
 let selectedEffectChoice: EffectChoice = "auto";
 const ruleChips = [...host.querySelectorAll<HTMLButtonElement>("[data-effect-choice]")];
-bindRovingTablist(ruleChips, (chip) => {
-  selectedEffectChoice = (chip.dataset.effectChoice as EffectChoice) || "auto";
-  for (const item of ruleChips) {
-    item.setAttribute("aria-selected", String(item === chip));
-  }
-});
+bindRovingTablist(ruleChips, (chip) => selectRuleEffect(chip.dataset.effectChoice as EffectChoice));
 const showcaseTabs = [...host.querySelectorAll<HTMLButtonElement>("[data-showcase-tab]")];
-bindRovingTablist(showcaseTabs, (tab) => {
-  const next = tab.dataset.showcaseTab as "swap" | "slide" | "clash";
-  setShowcaseMode(next);
-  startShowcaseCycle();
-});
-button("showcase-prev").onclick = () => stepShowcase(-1);
-button("showcase-next").onclick = () => stepShowcase(1);
+bindRovingTablist(showcaseTabs, (tab) => setShowcaseMode(tab.dataset.showcaseTab as typeof showcaseMode));
 for (const panel of host.querySelectorAll<HTMLDialogElement>("dialog")) {
   const blocking = ["briefing", "result-dialog", "promotion"].includes(panel.id);
-  bindDialogAccessibility(panel, { dismissOnBackdrop: !blocking });
+  panels.add(panel, !blocking);
 }
 button("shift-info").onclick = () => {
   hideBriefing();
@@ -1821,6 +1879,10 @@ button("copy-code").onclick = async () => {
   }
 };
 button("result-leave").onclick = leaveGame;
+button("challenge-full-match").onclick = () => {
+  leaveGame();
+  showScreen("mode", button("local-mode"));
+};
 button("undo").onclick = undoMove;
 button("result-undo").onclick = undoMove;
 button("leave").onclick = leaveGame;
@@ -1852,16 +1914,7 @@ function resign() {
   }
 }
 button("resign").onclick = resign;
-button("settings").onclick = () => {
-  dialog("menu-dialog").close();
-  openPanel("preferences-dialog");
-};
-button("home").onclick = () => {
-  dialog("menu-dialog").close();
-  openPanel("leave-dialog");
-};
 button("new-game").onclick = () => {
-  dialog("menu-dialog").close();
   get("restart-hint").textContent = t(mode === "online" ? "restartOnlineHint" : "restartHint");
   openPanel("restart-dialog");
 };
@@ -1889,14 +1942,11 @@ get("compact-move").onsubmit = (event) => {
     void choose(targetPicker.value as Square);
 };
 for (const b of host.querySelectorAll<HTMLElement>("[data-open]"))
-  b.onclick = () => {
-    b.closest("dialog")?.close();
-    openPanel(b.dataset.open!);
-  };
+  b.onclick = () => openPanel(b.dataset.open!, b);
 for (const b of host.querySelectorAll<HTMLElement>("[data-close]"))
   b.onclick = () => b.closest("dialog")!.close();
 for (const b of host.querySelectorAll<HTMLElement>("[data-back]"))
-  b.onclick = () => showScreen(b.dataset.back as keyof typeof screens);
+  b.onclick = () => showScreen(b.dataset.back as Screen, button("online-mode"));
 for (const panel of host.querySelectorAll("dialog"))
   panel.addEventListener("close", () => {
     playBotReply();
@@ -1905,20 +1955,32 @@ for (const panel of host.querySelectorAll("dialog"))
 document.addEventListener("visibilitychange", updateLobbyCinematic);
 reducedMotion.addEventListener("change", () => {
   updateLobbyCinematic();
-  if (reducedMotion.matches) clearInterval(showcaseTimer);
-  else startShowcaseCycle();
+  drawPreviewControl();
   if (reducedMotion.matches && host.dataset.screen === "start") void showPreview();
 });
 dialog("result-dialog").addEventListener("cancel", (event) =>
   { if (!watching) event.preventDefault(); },
 );
 const fullscreen = button("fullscreen");
-fullscreen.hidden = !document.fullscreenEnabled;
+const playFullscreen = button("play-fullscreen");
+fullscreen.hidden = playFullscreen.hidden = !document.fullscreenEnabled;
 const settingsNotice = get("settings-notice");
 dialog("preferences-dialog").addEventListener("close", () => {
   settingsNotice.textContent = "";
 });
-fullscreen.onclick = async () => {
+function preferMatchFullscreen() {
+  if (triedMatchFullscreen || !document.fullscreenEnabled || navigator.userActivation?.isActive === false) return;
+  triedMatchFullscreen = true;
+  if (document.fullscreenElement) return;
+  // Keep the briefing open while the native transition can still change the board size.
+  matchFullscreenPending = true;
+  return document.documentElement.requestFullscreen().catch(() => {}).finally(() => {
+    matchFullscreenPending = false;
+    drawFullscreen();
+    updateBriefingStatus();
+  });
+}
+async function toggleFullscreen() {
   settingsNotice.textContent = "";
   try {
     if (document.fullscreenElement) await document.exitFullscreen();
@@ -1930,30 +1992,38 @@ fullscreen.onclick = async () => {
       toast("fullscreenUnavailable");
     }
   }
+}
+fullscreen.onclick = playFullscreen.onclick = toggleFullscreen;
+button("board-focus").onclick = () => {
+  boardFocusOverride = screens.play.dataset.boardFocus !== "true";
+  drawBoardFocus();
 };
 document.addEventListener("fullscreenchange", drawFullscreen);
+mobileTouch.addEventListener("change", () => {
+  drawBoardFocus();
+  if (match && host.dataset.screen === "play") frameMatch();
+});
+function backFromScreen() {
+  switch (host.dataset.screen) {
+    case "codex": closeCodex(); break;
+    case "mode": showScreen("start", button("start")); break;
+    case "online": showScreen("mode", button("online-mode")); break;
+    case "lobby": button("cancel-online").click(); break;
+    case "play": openPanel("menu-dialog"); break;
+    default: return false;
+  }
+  return true;
+}
+
 document.addEventListener("keydown", (event) => {
-  if (
-    event.repeat ||
-    event.ctrlKey ||
-    event.metaKey ||
-    event.altKey ||
-    (event.target instanceof HTMLElement &&
-      event.target.matches("input,select,textarea"))
-  )
-    return;
+  if (event.defaultPrevented || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
   const key = event.key.toLowerCase();
-  if (isPrologueOpen()) {
-    if (key === "escape") {
-      event.preventDefault();
-      closePrologue();
-    } else if (key === "enter" || key === " ") {
-      event.preventDefault();
-      advancePrologue();
-    }
+  const panel = panels.top;
+  if (key === "escape") {
+    if (!panel && backFromScreen()) event.preventDefault();
     return;
   }
-  const panel = document.querySelector("dialog[open]");
+  if (event.target instanceof HTMLElement && event.target.matches("input,select,textarea")) return;
   if (panel?.id === "preferences-dialog" && key === "m") {
     event.preventDefault();
     toggleSound();
@@ -1970,7 +2040,6 @@ document.addEventListener("keydown", (event) => {
   }
   if (host.dataset.screen !== "play") return;
   const actions: Record<string, () => void> = {
-    escape: () => openPanel("menu-dialog"),
     m: () => button("sound").click(),
     g: () => openPanel("moves-dialog"),
     h: () => openPanel("history-dialog"),
@@ -1980,33 +2049,66 @@ document.addEventListener("keydown", (event) => {
     actions[key]();
   }
 });
+bindGamepad(
+  () => panels.top ?? screens[host.dataset.screen as Screen],
+  () => {
+    const panel = panels.top;
+    if (panel) {
+      if (panel.dispatchEvent(new Event("cancel", { cancelable: true }))) panel.close();
+    } else backFromScreen();
+  },
+);
 host.addEventListener("click", (event) => {
-  if (!(event.target instanceof Element) || !event.target.closest("button:not(:disabled)")) return;
-  void audio.unlock().then(() => audio.uiClick()).catch(() => {});
+  const control = event.target instanceof Element
+    ? event.target.closest<HTMLElement>('button:not(:disabled):not([aria-disabled="true"]), input[type="checkbox"]:not(:disabled)')
+    : null;
+  if (!control) return;
+  const boardControl = control.closest(".board-grid");
+  // Keyboard and gamepad clicks can activate without a visible pressed state.
+  if (control instanceof HTMLButtonElement && event.detail === 0 && !reducedMotion.matches && !boardControl) {
+    control.animate(
+      [{ scale: 0.96 }, { scale: 1.015, offset: 0.63 }, { scale: 1 }],
+      { duration: 180, easing: "ease-out" },
+    );
+  }
+  void audio.unlock().then(() => {
+    if (boardControl) return;
+    const kind = control.matches('input, [role="tab"]') ? "switch"
+      : control.classList.contains("primary") ? "confirm" : "button";
+    audio.uiClick(kind);
+  }).catch(() => {});
 }, { capture: true });
-for (const control of host.querySelectorAll("button"))
-  control.addEventListener("pointerenter", () => {
-    if (!control.disabled) audio.uiHover();
-  });
+host.addEventListener("pointerover", (event) => {
+  if (event.pointerType === "touch" || !(event.target instanceof Element)) return;
+  const control = event.target.closest('button:not(:disabled):not([aria-disabled="true"])');
+  if (!control || control.closest(".board-grid") ||
+      (event.relatedTarget instanceof Node && control.contains(event.relatedTarget))) return;
+  audio.uiHover();
+});
 bindPreferenceControls(preferences, audio, {
   viewChanged: () => { if (match) frameMatch(); },
   stageChanged: () => { applyStagePreferences(); draw(true); },
   themeChanged: () => {
     stage?.setSetting(visualTheme());
+    if (match && host.dataset.screen === "play" && !busy) frameMatch();
     if (match) void audio.enable(visualTheme()).catch(() => {});
     drawBriefing();
     draw(true);
   },
   translate,
 });
+const uiRoot = document.documentElement;
+uiRoot.classList.add("pointer-input");
+document.addEventListener("pointerdown", () => uiRoot.classList.add("pointer-input"), true);
+document.addEventListener("keydown", () => uiRoot.classList.remove("pointer-input"), true);
 showScreen("start", button("start"));
 translate();
-setTimeout(dismissInitialLoader, 2500);
+dismissInitialLoader();
 try {
   const saved = JSON.parse(
     sessionStorage.getItem("shiftchess-session") || "null",
   );
-  if (saved?.token && saved?.url) {
+  if (onlineAvailable && saved?.token && saved?.url) {
     mode = "online";
     showScreen("lobby");
     const connection = new Connection(saved.url);

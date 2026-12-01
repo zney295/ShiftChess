@@ -4,7 +4,7 @@ import { OrthographicCamera, PerspectiveCamera, Vector3 } from "three";
 export async function boardPoint(
   page: Page,
   square: string,
-  { height = 0.004 } = {},
+  { height = 0.004, offsetX = 0 } = {},
 ) {
   const view = page.locator('#viewport canvas[data-presenting="false"]');
   const { x, y, width, height: viewHeight, position, target, fov, flatHeight, flatSide } = await view.evaluate(async (canvas: HTMLCanvasElement) => {
@@ -29,7 +29,7 @@ export async function boardPoint(
   camera.lookAt(...target);
   camera.updateMatrixWorld();
   const point = new Vector3(
-    square.charCodeAt(0) - 100.5, height, 4.5 - Number(square[1]),
+    square.charCodeAt(0) - 100.5 + offsetX, height, 4.5 - Number(square[1]),
   ).project(camera);
   return {
     x: x + (point.x + 1) * width / 2,

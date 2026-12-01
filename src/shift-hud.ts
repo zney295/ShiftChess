@@ -18,12 +18,15 @@ export function drawShift(
   pending: Shift | null,
   over: boolean,
   beforeShift?: ReturnType<Match["chess"]["board"]>,
+  singleShift = false,
 ) {
   const { chess, plies, effect, mode: timing } = match;
+  const complete = singleShift && !pending && !beforeShift;
   const event = document.getElementById("event")!;
   const panel = event.parentElement!;
   const simultaneous = !beforeShift && !over && match.isSimultaneousTurn();
   const zone = !beforeShift && !over && !pending ? shiftZonePreview(match) : null;
+  panel.dataset.effect = effect;
   panel.dataset.phase = beforeShift
     ? "active"
     : simultaneous
@@ -34,7 +37,9 @@ export function drawShift(
           ? "zone"
           : "idle";
   event.replaceChildren();
-  document.getElementById("shift-heading")!.textContent = "SHIFT · " + t(effect);
+  const effectLabel = t(effect);
+  const heading = "SHIFT · " + effectLabel;
+  document.getElementById("shift-heading")!.textContent = heading;
   const symbolEl = panel.querySelector(".shift-symbol");
   if (symbolEl) {
     symbolEl.innerHTML =
@@ -47,37 +52,35 @@ export function drawShift(
       ? cycle - (plies % cycle)
       : cycle - plies;
   const tickCount = Math.min(cycle, Math.max(0, cycle - until));
-  const gearWrap = panel.querySelector<HTMLElement>(".shift-gear-wrap");
-  if (gearWrap) {
-    gearWrap.style.setProperty("--gear-deg", `${(plies % cycle) * 18}deg`);
-  }
   const pips = document.getElementById("shift-pips")!;
   const totalPips = pips.children.length;
   const charged = Math.floor((totalPips * tickCount) / cycle);
   const progress = over
     ? 0
-    : beforeShift
+    : beforeShift || complete
       ? totalPips
       : Math.min(totalPips, Math.max(0, charged));
   const countdown = over
     ? t("finished")
     : beforeShift
       ? t("shifting")
-      : until <= 0
+      : complete || until <= 0
         ? t("lateDone")
         : t(pending ? (until === 1 ? "oneMove" : "manyMoves") : "nextShift")
           .replace("{n}", String(until));
-  const tickTooltip = t("tickProgress").replace("{n}", String(over ? 0 : beforeShift ? cycle : tickCount));
+  const tickTooltip = t("tickProgress").replace("{n}", String(over ? 0 : beforeShift || complete ? cycle : tickCount));
   pips.setAttribute("aria-valuenow", String(progress));
   pips.setAttribute("aria-valuetext", countdown);
   pips.title = tickTooltip;
-  document.getElementById("shift-info")!.title = `${countdown} · ${tickTooltip}`;
+  const info = document.getElementById("shift-info")!;
+  info.setAttribute("aria-label", `${t("sharedShift")} · ${effectLabel}`);
+  info.title = `${heading} · ${countdown} · ${tickTooltip}`;
   const countdownEl = document.getElementById("shift-countdown");
   if (countdownEl) countdownEl.textContent = countdown;
   for (let i = 0; i < totalPips; i++) {
     const pip = pips.children[i];
     pip.classList.toggle("filled", i < progress);
-    pip.classList.toggle("next", i === progress && (Boolean(pending) || Boolean(zone)) && !over);
+    pip.classList.toggle("next", i === progress && (Boolean(pending) || Boolean(zone) || simultaneous) && !over);
   }
   if (pending && !over) {
     pending.pairs.forEach(([a, b], i) => {
@@ -154,7 +157,7 @@ export function drawShift(
     tag.textContent = t("zoneApproaching");
     event.append(tag);
   }
-  if (message && !over) {
+  if (message && !over && !complete) {
     const note = document.createElement("span");
     note.className = "shift-status-note";
     note.textContent = t(message);

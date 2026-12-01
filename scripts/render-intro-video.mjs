@@ -1,439 +1,437 @@
 import http from "node:http";
-import fs from "node:fs";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium } from "@playwright/test";
+import { TRAILER_SCENES, TRAILER_STARTS } from "../src/story-data.ts";
 
-const ROOT = path.resolve(process.cwd());
-const MEDIA_DIR = path.join(ROOT, "public", "media");
-const OUT_FILE = path.join(MEDIA_DIR, "shiftchess-intro.webm");
+const root = path.resolve(import.meta.dirname, "..");
+const output = path.join(root, "public", "media", "shiftchess-intro.webm");
+const colors = ["#d24608", "#bf3e0b", "#6d28d9", "#0f766e", "#e11d48", "#d24608"];
+const scenes = TRAILER_SCENES.map((scene, index) => ({
+  file: path.basename(scene.image),
+  start: TRAILER_STARTS[index],
+  duration: scene.durationSec,
+  tag: scene.tag.en,
+  headline: index === 0 ? "ShiftChess" : scene.headline.en,
+  subtitle: scene.subtitle.en,
+  accent: colors[index],
+}));
 
-const SCENES = [
-  {
-    file: "story-01-valcourt-workshop.jpg",
-    duration: 3.6,
-    zoomFrom: 1.02,
-    zoomTo: 1.12,
-    panX: -0.018,
-    panY: -0.008,
-    tag: "CHƯƠNG I · XƯỞNG MỘC VALCOURT",
-    headline: "ShiftChess",
-    subtitle: "Bàn cờ gỗ thủ công giấu hệ bánh răng đồng của nghệ nhân Aurel Maren",
-    accent: "#d86b3a",
-  },
-  {
-    file: "story-02-clockwork-table.jpg",
-    duration: 3.4,
-    zoomFrom: 1.09,
-    zoomTo: 1.01,
-    panX: 0.015,
-    panY: 0.006,
-    tag: "CHU KỲ 20 NƯỚC ĐI",
-    headline: "Mặt bàn biết chuyển động",
-    subtitle: "Báo trước 2 nước ở nước 18 — đủ 20 nước, bộ máy đồng lập tức xoay nhịp",
-    accent: "#e5a03c",
-  },
-  {
-    file: "shift-swap-morph.jpg",
-    duration: 3.8,
-    zoomFrom: 1.01,
-    zoomTo: 1.11,
-    panX: 0.012,
-    panY: -0.01,
-    tag: "SHIFT · ĐỔI CHỖ & BIẾN HÌNH",
-    headline: "Đổi vị trí — Mã ↔ Tượng",
-    subtitle: "Hai ô đánh dấu A đổi quân cho nhau. Nhảy sang màu ô ngược, Mã và Tượng tự đổi vai",
-    accent: "#c6532c",
-  },
-  {
-    file: "shift-slide-double.jpg",
-    duration: 3.4,
-    zoomFrom: 1.08,
-    zoomTo: 1.01,
-    panX: -0.016,
-    panY: 0.006,
-    tag: "SHIFT · TRƯỢT Ô & ĐỔI KÉP",
-    headline: "Mở đường chiến thuật mới",
-    subtitle: "Quân tự trượt sang ô trống hoặc hai cặp A · B cùng đảo thế trận trong chớp mắt",
-    accent: "#2e8a66",
-  },
-  {
-    file: "shift-simultaneous-clash.jpg",
-    duration: 3.6,
-    zoomFrom: 1.02,
-    zoomTo: 1.14,
-    panX: 0.0,
-    panY: -0.012,
-    tag: "NƯỚC 20 · ĐÁNH CÙNG LÚC",
-    headline: "Va chạm tự triệt tiêu ×2",
-    subtitle: "Hai bên chốt nước bí mật — vào cùng ô hoặc cắt ngang đường nhau sẽ cùng rời bàn",
-    accent: "#d64545",
-  },
-  {
-    file: "story-03-library-park-legacy.jpg",
-    duration: 3.6,
-    zoomFrom: 1.09,
-    zoomTo: 1.01,
-    panX: 0.01,
-    panY: -0.008,
-    tag: "BÀN CỜ ĐANG CHỜ BẠN",
-    headline: "Nhìn trước hai nước",
-    subtitle: "Đấu với máy, hai người cùng máy hoặc trực tuyến — Bước vào ván cờ đầu tiên",
-    accent: "#d86b3a",
-  },
-];
-
-const MIME = {
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".png": "image/png",
-  ".html": "text/html; charset=utf-8",
-};
-
-const html = `<!doctype html>
-<html lang="vi">
-<head><meta charset="utf-8"><title>ShiftChess Trailer Renderer</title></head>
-<body style="margin:0;background:#1b120c;overflow:hidden">
-<canvas id="c" width="1280" height="720"></canvas>
-<script>
-const SCENES = ${JSON.stringify(SCENES)};
-
-function loadImg(src) {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.onload = () => resolve(img);
-    img.onerror = reject;
-    img.src = src;
-  });
-}
-
-function buildSoundtrack(ctx, dest, totalDuration) {
-  const master = ctx.createGain();
-  master.gain.setValueAtTime(0.001, ctx.currentTime);
-  master.gain.linearRampToValueAtTime(0.75, ctx.currentTime + 1.2);
-  master.gain.setValueAtTime(0.75, ctx.currentTime + totalDuration - 1.6);
-  master.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + totalDuration);
-  master.connect(dest);
-
-  // Warm D-Dorian wooden harp & brass pulse soundtrack
-  const chords = [
-    [146.83, 220.0, 293.66, 349.23, 440.0], // Dm7
-    [130.81, 196.0, 261.63, 329.63, 392.0], // Cmaj
-    [116.54, 174.61, 233.08, 293.66, 349.23], // Bbmaj7
-    [110.0, 164.81, 220.0, 277.18, 329.63], // A7 warm
-  ];
-
-  // Warm pad drone
-  for (let i = 0; i < Math.ceil(totalDuration / 4); i++) {
-    const start = ctx.currentTime + i * 4;
-    const chord = chords[i % chords.length];
-    for (const freq of [chord[0], chord[1]]) {
-      const osc = ctx.createOscillator();
-      const g = ctx.createGain();
-      const f = ctx.createBiquadFilter();
-      osc.type = "triangle";
-      osc.frequency.value = freq;
-      f.type = "lowpass";
-      f.frequency.value = 520;
-      g.gain.setValueAtTime(0.0001, start);
-      g.gain.linearRampToValueAtTime(0.09, start + 0.9);
-      g.gain.setValueAtTime(0.08, start + 3.1);
-      g.gain.exponentialRampToValueAtTime(0.0001, start + 4.1);
-      osc.connect(f).connect(g).connect(master);
-      osc.start(start);
-      osc.stop(start + 4.15);
-    }
-  }
-
-  // Plucked wooden harp arpeggio & escapement ticks
-  const step = 0.25;
-  const totalSteps = Math.floor((totalDuration - 0.5) / step);
-  for (let s = 0; s < totalSteps; s++) {
-    const t = ctx.currentTime + 0.2 + s * step;
-    const chord = chords[Math.floor((s * step) / 4) % chords.length];
-    const freq = chord[(s * 2 + Math.floor(s / 4)) % chord.length] * (s % 8 === 7 ? 2 : 1);
-
-    // Harp pluck
-    const osc = ctx.createOscillator();
-    const g = ctx.createGain();
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(freq, t);
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(0.085, t + 0.012);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.72);
-    osc.connect(g).connect(master);
-    osc.start(t);
-    osc.stop(t + 0.75);
-
-    // Subtle brass clockwork tick every half-second
-    if (s % 2 === 0) {
-      const tickOsc = ctx.createOscillator();
-      const tickGain = ctx.createGain();
-      tickOsc.type = "triangle";
-      tickOsc.frequency.setValueAtTime(s % 4 === 0 ? 1980 : 1540, t);
-      tickOsc.frequency.exponentialRampToValueAtTime(420, t + 0.028);
-      tickGain.gain.setValueAtTime(0.045, t);
-      tickGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.032);
-      tickOsc.connect(tickGain).connect(master);
-      tickOsc.start(t);
-      tickOsc.stop(t + 0.035);
-    }
-  }
-
-  // Scene transition chimes & Clash impact hit
-  let cursor = 0;
-  SCENES.forEach((scene, idx) => {
-    const t = ctx.currentTime + cursor;
-    if (idx > 0) {
-      const isClash = scene.file.includes("clash");
-      const osc = ctx.createOscillator();
-      const g = ctx.createGain();
-      osc.type = isClash ? "sawtooth" : "sine";
-      osc.frequency.setValueAtTime(isClash ? 150 : 587.33, t);
-      osc.frequency.exponentialRampToValueAtTime(isClash ? 42 : 880, t + (isClash ? 0.35 : 0.45));
-      g.gain.setValueAtTime(isClash ? 0.24 : 0.11, t);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.55);
-      const lp = ctx.createBiquadFilter();
-      lp.type = "lowpass";
-      lp.frequency.value = isClash ? 480 : 2400;
-      osc.connect(lp).connect(g).connect(master);
-      osc.start(t);
-      osc.stop(t + 0.6);
-    }
-    cursor += scene.duration;
-  });
-}
-
-window.renderTrailer = async function () {
-  const canvas = document.getElementById("c");
-  const ctx = canvas.getContext("2d");
+function renderPage(SCENES) {
+  const canvas = document.getElementById("trailer");
+  const ctx = canvas.getContext("2d", { alpha: false });
   const W = canvas.width, H = canvas.height;
-  const imgs = await Promise.all(SCENES.map((s) => loadImg("/media/" + s.file)));
-  const totalDuration = SCENES.reduce((acc, s) => acc + s.duration, 0);
+  const ink = "#14213d", cream = "#fff9ee";
+  const TAU = Math.PI * 2;
+  const hold = (t) => Math.max(0, Math.min(1, t));
+  const smooth = (t) => hold(t) ** 2 * (3 - 2 * hold(t));
+  const bounce = (t) => 1 + 2.42 * (hold(t) - 1) ** 3 + 1.42 * (hold(t) - 1) ** 2;
+  const hz = (midi) => 440 * 2 ** ((midi - 69) / 12);
 
-  const audioCtx = new AudioContext();
-  await audioCtx.resume();
-  const audioDest = audioCtx.createMediaStreamDestination();
-  buildSoundtrack(audioCtx, audioDest, totalDuration);
+  function buildSoundtrack(context, destination, start, length) {
+    const master = context.createGain();
+    master.gain.setValueAtTime(0.3, start);
+    master.gain.linearRampToValueAtTime(0.78, start + 0.16);
+    master.gain.setValueAtTime(0.78, start + length - 0.54);
+    master.gain.linearRampToValueAtTime(0, start + length);
+    const limit = context.createDynamicsCompressor();
+    limit.threshold.value = -5;
+    limit.ratio.value = 14;
+    limit.attack.value = 0.003;
+    master.connect(limit).connect(destination);
+    const brass = context.createPeriodicWave(new Float32Array(7),
+      new Float32Array([0, 1, 0.71, 0.40, 0.22, 0.085, 0.027]));
+    const noise = context.createBuffer(1, context.sampleRate, context.sampleRate);
+    const values = noise.getChannelData(0);
+    let seed = 412987;
+    for (let i = 0; i < values.length; i++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      values[i] = seed / 2147483648 - 1;
+    }
 
-  const canvasStream = canvas.captureStream(30);
-  const combined = new MediaStream([
-    ...canvasStream.getVideoTracks(),
-    ...audioDest.stream.getAudioTracks(),
-  ]);
+    function voice(from, to, at, time, amp, wave = "sine", pan = 0, attack = 0.005, peak) {
+      const t = start + at;
+      const oscillator = context.createOscillator();
+      const gain = context.createGain();
+      const stereo = context.createStereoPanner();
+      if (wave === "brass") oscillator.setPeriodicWave(brass);
+      else oscillator.type = wave;
+      oscillator.frequency.setValueAtTime(from, t);
+      if (peak) oscillator.frequency.exponentialRampToValueAtTime(peak, t + time * 0.35);
+      oscillator.frequency.exponentialRampToValueAtTime(to, t + time);
+      gain.gain.setValueAtTime(0.0002, t);
+      gain.gain.exponentialRampToValueAtTime(amp, t + attack);
+      gain.gain.exponentialRampToValueAtTime(0.0002, t + time);
+      stereo.pan.value = pan;
+      oscillator.connect(gain).connect(stereo).connect(master);
+      oscillator.start(t);
+      oscillator.stop(t + time + 0.008);
+    }
 
-  const mimeType = MediaRecorder.isTypeSupported("video/webm;codecs=vp9,opus")
-    ? "video/webm;codecs=vp9,opus"
-    : MediaRecorder.isTypeSupported("video/webm;codecs=vp8,opus")
-      ? "video/webm;codecs=vp8,opus"
-      : "video/webm";
+    function swish(at, time, from, to, amp, pan = 0, attack = 0.46) {
+      const t = start + at;
+      const sample = context.createBufferSource();
+      sample.buffer = noise;
+      const filter = context.createBiquadFilter();
+      filter.type = "bandpass";
+      filter.Q.value = 1.05;
+      filter.frequency.setValueAtTime(from, t);
+      filter.frequency.exponentialRampToValueAtTime(to, t + time);
+      const level = context.createGain();
+      level.gain.setValueAtTime(0.0002, t);
+      level.gain.exponentialRampToValueAtTime(amp, t + time * attack);
+      level.gain.exponentialRampToValueAtTime(0.0002, t + time);
+      const stereo = context.createStereoPanner();
+      stereo.pan.setValueAtTime(-pan * 0.4, t);
+      stereo.pan.linearRampToValueAtTime(pan, t + time);
+      sample.connect(filter).connect(level).connect(stereo).connect(master);
+      sample.start(t, (at * 0.197 % 1) * (1 - time), time);
+    }
 
-  const recorder = new MediaRecorder(combined, {
-    mimeType,
-    videoBitsPerSecond: 4_200_000,
-    audioBitsPerSecond: 128_000,
-  });
+    function mallet(note, t, volume, pan = 0) {
+      const freq = hz(note);
+      voice(freq, freq * 0.998, t, 0.24, volume, "sine", pan);
+      voice(freq * 3.97, freq * 3.96, t, 0.065, volume * 0.31, "sine", pan);
+    }
 
-  const chunks = [];
-  recorder.ondataavailable = (e) => { if (e.data && e.data.size > 0) chunks.push(e.data); };
-  const done = new Promise((resolve) => {
-    recorder.onstop = async () => {
-      const blob = new Blob(chunks, { type: mimeType });
-      const buf = await blob.arrayBuffer();
-      const bytes = new Uint8Array(buf);
-      let binary = "";
-      const step = 0x8000;
-      for (let i = 0; i < bytes.length; i += step) {
-        binary += String.fromCharCode(...bytes.subarray(i, i + step));
+    const bpm = 144, beat = 60 / bpm, step = beat / 4;
+    const chords = [
+      [43, 55, 59, 62], [43, 55, 60, 64], [40, 55, 59, 64],
+      [48, 55, 60, 64], [47, 54, 57, 63], [43, 55, 59, 67],
+    ];
+    const melodies = [
+      [67, 71, 74, 76, 74, 71, 67], [67, 72, 76, 79, 76, 72, 67],
+      [71, 76, 79, 83, 81, 79, 76], [72, 76, 79, 81, 79, 76, 74],
+      [66, 69, 75, 78, 75, 69, 66], [67, 71, 74, 79, 83, 79, 74],
+    ];
+    SCENES.forEach((scene, chapter) => {
+      const at = scene.start;
+      const [root, ...chord] = chords[chapter];
+      const playable = Math.floor((scene.duration - 0.12) / step);
+      const bassSteps = [0, 3, 6, 8, 11, 13, 15];
+      const melodySteps = [0, 2, 5, 7, 8, 11, 14];
+      for (let k = 0; k < playable; k++) {
+        const bar = k % 16;
+        const time = at + (k + (k % 2 ? 0.17 : 0)) * step;
+        const bass = bassSteps.indexOf(bar), melody = melodySteps.indexOf(bar);
+        if (bass >= 0) {
+          const note = hz(root + [0, 12, 7, 0, 7, 12, 10][bass]);
+          voice(note * 1.04, note, time, bar % 4 === 0 ? 0.20 : 0.13, 0.14, "triangle");
+        }
+        if (melody >= 0) mallet(melodies[chapter][melody], time, 0.088, bar % 2 ? 0.24 : -0.25);
+        if ([0, 6, 8, 11].includes(bar)) voice(142, 45, time, 0.15, 0.16);
+        if (bar === 4 || bar === 12) swish(time, 0.085, 3250, 1500, 0.16, 0.26, 0.09);
+        if (bar === 5 || bar === 13 || (chapter === 4 && bar === 9)) {
+          chord.forEach((pitch, i) => voice(hz(pitch) * 0.99, hz(pitch), time, 0.137, 0.053, "brass", (i - 1) * 0.36, 0.022));
+        }
       }
-      resolve({ base64: btoa(binary), mimeType, size: bytes.length, duration: totalDuration });
-    };
-  });
-
-  // Restrained 35mm editorial look (zero cheesy floating magic dust motes)
-  function drawSceneImage(img, scene, localProgress, alpha) {
-    ctx.save();
-    ctx.globalAlpha = alpha;
-    const zoom = scene.zoomFrom + (scene.zoomTo - scene.zoomFrom) * localProgress;
-    const scale = Math.max(W / img.width, H / img.height) * zoom;
-    const dw = img.width * scale;
-    const dh = img.height * scale;
-    const dx = (W - dw) / 2 + scene.panX * W * (localProgress - 0.5);
-    const dy = (H - dh) / 2 + scene.panY * H * (localProgress - 0.5);
-    ctx.drawImage(img, dx, dy, dw, dh);
-    ctx.restore();
-  }
-
-  function drawFrame(elapsed) {
-    ctx.fillStyle = "#16120f";
-    ctx.fillRect(0, 0, W, H);
-
-    let acc = 0;
-    let sceneIdx = SCENES.length - 1;
-    let sceneStart = 0;
-    for (let i = 0; i < SCENES.length; i++) {
-      if (elapsed < acc + SCENES[i].duration) {
-        sceneIdx = i;
-        sceneStart = acc;
-        break;
-      }
-      acc += SCENES[i].duration;
-      sceneStart = acc - SCENES[i].duration;
-    }
-
-    const scene = SCENES[sceneIdx];
-    const localT = Math.max(0, Math.min(1, (elapsed - sceneStart) / scene.duration));
-    const fadeSec = 0.65;
-
-    // Previous scene crossfade
-    if (sceneIdx > 0 && elapsed - sceneStart < fadeSec) {
-      const prev = SCENES[sceneIdx - 1];
-      drawSceneImage(imgs[sceneIdx - 1], prev, 1, 1);
-      const alpha = (elapsed - sceneStart) / fadeSec;
-      drawSceneImage(imgs[sceneIdx], scene, localT, alpha);
-    } else {
-      drawSceneImage(imgs[sceneIdx], scene, localT, 1);
-    }
-
-    // Restrained documentary lower-third shadow gradient
-    const grad = ctx.createLinearGradient(0, H * 0.52, 0, H);
-    grad.addColorStop(0, "rgba(18, 14, 11, 0)");
-    grad.addColorStop(0.55, "rgba(18, 14, 11, 0.48)");
-    grad.addColorStop(1, "rgba(15, 11, 9, 0.84)");
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, H * 0.52, W, H * 0.48);
-
-    // Subtle film vignette
-    const vig = ctx.createRadialGradient(W / 2, H / 2, H * 0.42, W / 2, H / 2, W * 0.68);
-    vig.addColorStop(0, "rgba(0,0,0,0)");
-    vig.addColorStop(1, "rgba(16, 12, 9, 0.28)");
-    ctx.fillStyle = vig;
-    ctx.fillRect(0, 0, W, H);
-
-    // Clean editorial text entrance/exit
-    const textIn = Math.min(1, Math.max(0, (elapsed - sceneStart - 0.14) / 0.48));
-    const textOut = Math.min(1, Math.max(0, (sceneStart + scene.duration - elapsed) / 0.38));
-    const textAlpha = Math.min(textIn, textOut);
-    const slideY = (1 - textIn) * 10;
-
-    ctx.save();
-    ctx.globalAlpha = textAlpha;
-
-    // Restrained matte off-white editorial tag pill
-    ctx.font = "700 14px 'Segoe UI', system-ui, sans-serif";
-    const tagText = scene.tag;
-    const tagW = ctx.measureText(tagText).width + 26;
-    const px = 64, py = H - 178 + slideY;
-    ctx.fillStyle = "rgba(24, 18, 14, 0.72)";
-    ctx.strokeStyle = "rgba(242, 232, 214, 0.42)";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.roundRect(px, py, tagW, 28, 6);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = "#f4ebdc";
-    ctx.textBaseline = "middle";
-    ctx.fillText(tagText, px + 13, py + 14.5);
-
-    // Headline
-    ctx.font = "700 44px Georgia, 'Times New Roman', serif";
-    ctx.fillStyle = "#faf6ee";
-    ctx.shadowColor = "rgba(12, 9, 6, 0.65)";
-    ctx.shadowBlur = 10;
-    ctx.fillText(scene.headline, px, py + 62);
-
-    // Subtitle
-    ctx.shadowBlur = 6;
-    ctx.font = "400 21px 'Segoe UI', system-ui, sans-serif";
-    ctx.fillStyle = "rgba(244, 236, 222, 0.9)";
-    ctx.fillText(scene.subtitle, px, py + 106);
-    ctx.restore();
-
-    // Subtle film frame mark & thin progress line
-    ctx.save();
-    ctx.fillStyle = "rgba(248, 242, 230, 0.68)";
-    ctx.font = "600 15px Georgia, serif";
-    ctx.textAlign = "right";
-    ctx.fillText("SHIFTCHESS · VALCOURT", W - 48, 42);
-    ctx.restore();
-
-    const progress = Math.min(1, elapsed / totalDuration);
-    ctx.fillStyle = "rgba(248, 242, 230, 0.18)";
-    ctx.fillRect(0, H - 3, W, 3);
-    ctx.fillStyle = "rgba(210, 118, 72, 0.9)";
-    ctx.fillRect(0, H - 3, W * progress, 3);
-
-    // Global fade in / fade out
-    if (elapsed < 0.55) {
-      ctx.fillStyle = "rgba(16, 12, 9, " + (1 - elapsed / 0.55).toFixed(3) + ")";
-      ctx.fillRect(0, 0, W, H);
-    } else if (elapsed > totalDuration - 0.8) {
-      ctx.fillStyle = "rgba(16, 12, 9, " + Math.min(1, (elapsed - (totalDuration - 0.8)) / 0.8).toFixed(3) + ")";
-      ctx.fillRect(0, 0, W, H);
-    }
-  }
-
-  recorder.start(250);
-  const startMs = performance.now();
-
-  await new Promise((resolve) => {
-    function stepFrame() {
-      const elapsed = (performance.now() - startMs) / 1000;
-      drawFrame(Math.min(elapsed, totalDuration));
-      if (elapsed < totalDuration) {
-        requestAnimationFrame(stepFrame);
+      swish(Math.max(0, at - 0.14), 0.32, 620, 2580, 0.18, chapter % 2 ? -0.64 : 0.64);
+      if (chapter === 4) {
+        voice(190, 37, at + 0.12, 0.42, 0.34);
+        voice(274, 91, at + 0.12, 0.23, 0.16, "brass");
+        swish(at + 0.12, 0.31, 3120, 480, 0.28, 0.25, 0.04);
+        voice(248, 154, at + 0.22, 0.37, 0.14, "triangle", -0.42, 0.018, 701);
+      } else if (chapter === 1 || chapter === 2 || chapter === 3) {
+        voice(168, 295, at + 0.027, 0.28, 0.125, "triangle", chapter === 2 ? -0.36 : 0.24, 0.015, 589);
+        melodies[chapter].slice(0, 4).forEach((note, i) => mallet(note + 12, at + 0.09 + i * 0.07, 0.077, (i - 1.5) * 0.36));
       } else {
-        resolve();
+        [55, 59, 62, 67].forEach((pitch, i) => {
+          voice(hz(pitch) * 0.95, hz(pitch), at + 0.03 + i * 0.08, 0.37, 0.105, "brass", (i - 1.5) * 0.30, 0.029);
+          mallet(pitch + 24, at + 0.045 + i * 0.08, 0.062, (1.5 - i) * 0.24);
+        });
+      }
+    });
+  }
+
+  function drawImage(image, progress, chapter, enter) {
+    const zoom = 1.02 + 0.075 * progress + (1 - enter) * 0.12;
+    const scale = Math.max(W / image.width, H / image.height) * zoom;
+    const width = image.width * scale, height = image.height * scale;
+    const dir = chapter % 2 === 0 ? 1 : -1;
+    ctx.drawImage(image, (W - width) / 2 + (progress - 0.5) * dir * W * 0.027,
+      (H - height) / 2 - (progress - 0.5) * H * 0.024, width, height);
+  }
+
+  function polygon(points, fill, stroke, line = 8) {
+    ctx.beginPath();
+    points.forEach(([x, y], i) => i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y));
+    ctx.closePath();
+    ctx.fillStyle = fill;
+    ctx.fill();
+    if (stroke) {
+      ctx.lineWidth = line;
+      ctx.lineJoin = "round";
+      ctx.strokeStyle = stroke;
+      ctx.stroke();
+    }
+  }
+
+  function gear(x, y, radius, turn, color) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(turn);
+    polygon(Array.from({ length: 48 }, (_, i) => {
+      const theta = TAU * (i + 0.47) / 48, r = radius * (i % 4 === 1 || i % 4 === 2 ? 1 : 0.80);
+      return [Math.cos(theta) * r, Math.sin(theta) * r];
+    }), color, ink, Math.max(3, radius * 0.09));
+    ctx.beginPath();
+    ctx.arc(0, 0, radius * 0.49, 0, TAU);
+    ctx.fillStyle = "#293365";
+    ctx.fill();
+    ctx.strokeStyle = "#fff2c4";
+    ctx.lineWidth = radius * 0.065;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function sparkle(x, y, size, color, spin) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(spin);
+    polygon([[0, -size], [size * 0.20, -size * 0.23], [size * 0.81, 0], [size * 0.22, size * 0.23],
+      [0, size], [-size * 0.2, size * 0.23], [-size * 0.78, 0], [-size * 0.22, -size * 0.23]], color, ink, 2.5);
+    ctx.restore();
+  }
+
+  function finishPanel(scene, local, chapter) {
+    // Cinematic lower-third scrim for crisp text legibility without muddying the artwork
+    const shade = ctx.createLinearGradient(0, H * 0.44, 0, H);
+    shade.addColorStop(0, "rgba(20, 33, 61, 0)");
+    shade.addColorStop(0.54, "rgba(20, 33, 61, 0.44)");
+    shade.addColorStop(1, "rgba(16, 26, 48, 0.88)");
+    ctx.fillStyle = shade;
+    ctx.fillRect(0, H * 0.44, W, H * 0.56);
+
+    // Subtle atmospheric sunlight bloom + refined peripheral vignette
+    const vignette = ctx.createRadialGradient(W * 0.5, H * 0.46, W * 0.30, W * 0.5, H * 0.5, W * 0.72);
+    vignette.addColorStop(0, "rgba(16, 26, 48, 0)");
+    vignette.addColorStop(1, "rgba(16, 26, 48, 0.24)");
+    ctx.fillStyle = vignette;
+    ctx.fillRect(0, 0, W, H);
+
+    // Gentle floating warm dust motes catching light (replaces clipart stars & lightning)
+    ctx.save();
+    for (let i = 0; i < 10; i++) {
+      const mx = (140 + i * 112 + Math.sin(local * 0.9 + i * 1.7) * 24) % W;
+      const my = 96 + (i % 4) * 92 - local * (10 + (i % 3) * 4);
+      const r = 1.8 + (i % 3) * 1.2;
+      ctx.globalAlpha = (0.18 + 0.14 * Math.sin(local * 2.4 + i)) * (chapter === 4 ? 1.25 : 1);
+      ctx.fillStyle = cream;
+      ctx.beginPath();
+      ctx.arc(mx, my, r, 0, TAU);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Subtle precision horological emblem rotating gracefully in top-right corner
+    ctx.save();
+    ctx.globalAlpha = 0.72;
+    gear(W - 86, 82, 28, local * 0.95, "#e0a146");
+    gear(W - 122, 114, 18, -local * 1.52, scene.accent);
+    ctx.restore();
+  }
+
+  function card(scene, local, chapter) {
+    const titleAnim = bounce((local - 0.125) / 0.46);
+    const subtitleAnim = bounce((local - 0.225) / 0.49);
+    const badgeAnim = bounce(local / 0.40);
+    const left = 63;
+    if (badgeAnim > 0.01) {
+      ctx.save();
+      ctx.translate(left, 453 + (1 - badgeAnim) * 25);
+      ctx.scale(badgeAnim, badgeAnim);
+      ctx.rotate(-0.056);
+      ctx.font = '900 26px Nunito, sans-serif';
+      const label = scene.tag.toLocaleUpperCase("en");
+      const width = ctx.measureText(label).width + 60;
+      polygon([[0, 0], [width, 0], [width - 10, 48], [-9, 48]], scene.accent, "#ffffffdc", 2);
+      ctx.fillStyle = "#fff";
+      ctx.fillText(label, 24, 33);
+      ctx.restore();
+    }
+    if (titleAnim > 0.001) {
+      ctx.save();
+      ctx.translate(left, 576 + (1 - titleAnim) * 44);
+      ctx.scale(titleAnim, titleAnim);
+      ctx.font = `800 ${chapter === 0 ? 116 : 76}px "Bricolage Grotesque", sans-serif`;
+      ctx.textBaseline = "alphabetic";
+      ctx.shadowColor = "#14213db8";
+      ctx.shadowBlur = 10;
+      ctx.shadowOffsetY = 3;
+      ctx.fillStyle = cream;
+      ctx.fillText(scene.headline, 0, 0, W - 120);
+      ctx.restore();
+    }
+    if (subtitleAnim > 0.001) {
+      ctx.save();
+      ctx.translate(left, 636 + (1 - subtitleAnim) * 26);
+      ctx.scale(subtitleAnim, subtitleAnim);
+      ctx.font = '800 28px Nunito, sans-serif';
+      const maxW = W - 150;
+      const textW = Math.min(maxW, ctx.measureText(scene.subtitle).width);
+      polygon([[-16, -34], [textW + 24, -34], [textW + 18, 14], [-22, 14]], "#14213dd6", "#ffffff38", 1.5);
+      ctx.shadowColor = "#0a1020cc";
+      ctx.shadowBlur = 4;
+      ctx.shadowOffsetY = 1;
+      ctx.fillStyle = cream;
+      ctx.fillText(scene.subtitle, 2, 0, maxW);
+      ctx.restore();
+    }
+  }
+
+  async function capture() {
+    const allChars = SCENES.map(({ tag, headline, subtitle }) => tag + headline + subtitle).join(" ");
+    await Promise.all([
+      document.fonts.load('800 90px "Bricolage Grotesque"', allChars),
+      document.fonts.load("800 28px Nunito", allChars),
+    ]);
+    const images = await Promise.all(SCENES.map(async ({ file }) => {
+      const image = new Image();
+      image.src = "/media/" + file;
+      await image.decode();
+      return image;
+    }));
+    const last = SCENES.at(-1), total = last.start + last.duration;
+    const audio = new AudioContext({ sampleRate: 48000 });
+    const destination = audio.createMediaStreamDestination();
+    const stream = new MediaStream([...canvas.captureStream(30).getVideoTracks(), ...destination.stream.getAudioTracks()]);
+    const mime = ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus"]
+      .find((type) => MediaRecorder.isTypeSupported(type));
+    if (!mime) throw new Error("Browser cannot encode WebM with Opus");
+    const recorder = new MediaRecorder(stream, {
+      mimeType: mime, videoBitsPerSecond: 4_500_000, audioBitsPerSecond: 144_000,
+    });
+    const chunks = [];
+    recorder.ondataavailable = ({ data }) => { if (data.size > 0) chunks.push(data); };
+    const done = new Promise((resolve, reject) => {
+      recorder.onerror = ({ error }) => reject(error);
+      recorder.onstop = () => resolve(new Blob(chunks, { type: mime }));
+    });
+
+    function frame(elapsed) {
+      let chapter = 0;
+      for (let i = 1; i < SCENES.length && elapsed >= SCENES[i].start; i++) chapter = i;
+      const scene = SCENES[chapter], local = elapsed - scene.start;
+      const progress = hold(local / scene.duration);
+      const enter = bounce(local / 0.63);
+      if (chapter > 0 && local < 0.42) {
+        const old = SCENES[chapter - 1];
+        drawImage(images[chapter - 1], 1, chapter - 1, 1);
+        finishPanel(old, old.duration, chapter - 1);
+        card(old, old.duration, chapter - 1);
+        const cut = -411 + smooth(local / 0.42) * (W + 540);
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(0, 0); ctx.lineTo(cut + 197, 0);
+        ctx.lineTo(cut - 101, H); ctx.lineTo(0, H); ctx.closePath();
+        ctx.clip();
+        drawImage(images[chapter], progress, chapter, enter);
+        finishPanel(scene, local, chapter);
+        ctx.restore();
+        polygon([[cut + 190, 0], [cut + 216, 0], [cut - 82, H], [cut - 108, H]], scene.accent);
+        polygon([[cut + 212, 0], [cut + 221, 0], [cut - 77, H], [cut - 86, H]], cream);
+      } else {
+        drawImage(images[chapter], progress, chapter, enter);
+        finishPanel(scene, local, chapter);
+      }
+      card(scene, local, chapter);
+      ctx.fillStyle = scene.accent;
+      ctx.fillRect(0, H - 5, W * elapsed / total, 5);
+      if (elapsed > total - 0.38) {
+        ctx.globalAlpha = smooth((elapsed - total + 0.38) / 0.38);
+        ctx.fillStyle = ink;
+        ctx.fillRect(0, 0, W, H);
+        ctx.globalAlpha = 1;
       }
     }
-    requestAnimationFrame(stepFrame);
-  });
 
-  recorder.stop();
-  const result = await done;
-  await audioCtx.close();
-  return result;
-};
-</script>
-</body>
-</html>`;
+    await audio.resume();
+    const start = audio.currentTime + 0.07;
+    buildSoundtrack(audio, destination, start, total);
+    frame(0);
+    recorder.start();
+    await new Promise((resolve) => {
+      function next() {
+        const elapsed = Math.max(0, audio.currentTime - start);
+        frame(Math.min(elapsed, total));
+        if (elapsed < total) requestAnimationFrame(next);
+        else resolve();
+      }
+      requestAnimationFrame(next);
+    });
+    recorder.stop();
+    const result = await done;
+    stream.getTracks().forEach((track) => track.stop());
+    await audio.close();
+    return URL.createObjectURL(result);
+  }
+  return capture();
+}
 
-const server = http.createServer((req, res) => {
-  if (req.url === "/") {
-    res.writeHead(200, { "Content-Type": MIME[".html"] });
-    res.end(html);
+const latin = "U+0000-00FF,U+2000-206F,U+00D7,U+2190-2199";
+const vietnamese = "U+0102-0103,U+0110-0111,U+0128-0129,U+0168-0169,U+01A0-01A1,U+01AF-01B0,U+0300-0301,U+0303-0304,U+0308-0309,U+0323,U+0329,U+1EA0-1EF9,U+20AB";
+const faces = [["Bricolage Grotesque", "bricolage", "600 800"], ["Nunito", "nunito", "500 900"]]
+  .flatMap(([family, file, weight]) => [[latin, "latin"], [vietnamese, "vietnamese"]].map(([range, subset]) =>
+    `@font-face{font-family:"${family}";font-weight:${weight};src:url(/font/${file}-${subset}.woff2) format("woff2");unicode-range:${range}}`))
+  .join("");
+const html = `<!doctype html><html lang="vi"><meta charset="utf-8"><title>ShiftChess Trailer</title>
+  <style>${faces} body{margin:0;background:#14213d;overflow:hidden}canvas{display:block}</style>
+  <canvas id="trailer" width="1280" height="720"></canvas>
+  <script>window.renderTrailer=()=> (${renderPage})(${JSON.stringify(scenes)});</script></html>`;
+
+const assets = new Map(scenes.map(({ file }) => ["/media/" + file, [path.join(root, "public/media", file), "image/jpeg"]]));
+for (const name of ["bricolage-latin", "bricolage-vietnamese", "nunito-latin", "nunito-vietnamese"]) {
+  assets.set(`/font/${name}.woff2`, [path.join(root, "src/assets", name + ".woff2"), "font/woff2"]);
+}
+const server = http.createServer(async (request, response) => {
+  if (request.url === "/") {
+    response.setHeader("Content-Type", "text/html; charset=utf-8");
+    response.end(html);
     return;
   }
-  if (req.url?.startsWith("/media/")) {
-    const file = path.join(MEDIA_DIR, path.basename(req.url));
-    if (fs.existsSync(file)) {
-      const ext = path.extname(file).toLowerCase();
-      res.writeHead(200, { "Content-Type": MIME[ext] || "application/octet-stream" });
-      fs.createReadStream(file).pipe(res);
+  const asset = assets.get(request.url);
+  if (asset) {
+    try {
+      const bytes = await readFile(asset[0]);
+      response.setHeader("Content-Type", asset[1]);
+      response.end(bytes);
       return;
+    } catch (error) {
+      console.error(error.message);
     }
   }
-  res.writeHead(404);
-  res.end("Not found");
+  response.writeHead(404).end();
 });
-
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-const port = server.address().port;
-const browser = await chromium.launch({
-  headless: true,
-  args: ["--autoplay-policy=no-user-gesture-required"],
-});
-
+let browser;
 try {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
-  await page.goto(`http://127.0.0.1:${port}/`);
-  console.log("Rendering ShiftChess HD intro trailer video...");
-  const result = await page.evaluate(() => window.renderTrailer());
-  fs.writeFileSync(OUT_FILE, Buffer.from(result.base64, "base64"));
-  console.log(
-    `Saved ${OUT_FILE} (${(result.size / 1024 / 1024).toFixed(2)} MB, ${result.duration.toFixed(1)}s, ${result.mimeType})`,
-  );
+  browser = await chromium.launch({
+    headless: true,
+    channel: process.env.PLAYWRIGHT_CHANNEL || undefined,
+    args: ["--autoplay-policy=no-user-gesture-required"],
+  });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, acceptDownloads: true });
+  const files = await page.goto(`http://127.0.0.1:${server.address().port}/`);
+if (!files?.ok()) throw new Error("Could not open the trailer renderer");
+console.log("Rendering ShiftChess intro at 1280 × 720, 30 fps…");
+const data = await page.evaluate(async () => {
+  const url = await window.renderTrailer();
+  const video = await fetch(url).then((response) => response.blob());
+  URL.revokeObjectURL(url);
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve({ base64: reader.result.split(",").at(-1), mime: video.type, size: video.size });
+    reader.onerror = reject;
+    reader.readAsDataURL(video);
+  });
+});
+const bytes = Buffer.from(data.base64, "base64");
+if (bytes.length !== data.size || bytes.length < 50000 || bytes.readUInt32BE(0) !== 0x1a45dfa3) {
+  throw new Error("Encoded trailer is missing its WebM header or payload");
+}
+await writeFile(output, bytes);
+console.log(`Saved ${output} (${(bytes.length / 1024 ** 2).toFixed(2)} MB, ${data.mime})`);
 } finally {
-  await browser.close();
+  await browser?.close();
   server.close();
 }

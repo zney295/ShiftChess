@@ -1,5 +1,6 @@
 import type { Chess, Color, Move, Square } from "chess.js";
 import type { CopyKey } from "./copy";
+import { pieceIcon } from "./icons";
 
 type Translate = (key: CopyKey) => string;
 const glyphs = { K: "♔", Q: "♕", R: "♖", B: "♗", N: "♘", P: "♙", k: "♚", q: "♛", r: "♜", b: "♝", n: "♞", p: "♟" };
@@ -63,13 +64,15 @@ export class BoardGrid {
   }, t: Translate) {
     const { side, activeSide = chess.turn(), playable, selected, targets, hints, lastMove, check, shifts } = options;
     if (this.side !== side) {
+      const hadFocus = this.grid.contains(document.activeElement);
       this.side = side;
       this.order = [...this.cells.keys()];
       if (side === "b") this.order.reverse();
       this.rows.forEach((row, index) => row.replaceChildren(
         ...this.order.slice(index * 8, index * 8 + 8).map((square) => this.cells.get(square)!),
       ));
-      this.setFocus(this.order[0]);
+      this.setFocus(hadFocus ? this.focusSquare : this.order[0]);
+      if (hadFocus) this.cells.get(this.focusSquare)?.focus({ preventScroll: true });
     }
     this.grid.setAttribute("aria-label", t("board"));
     this.grid.setAttribute("aria-description", t("gridKeys"));
@@ -84,11 +87,15 @@ export class BoardGrid {
       if (highlighted) label.push(t("legalTarget"));
       if (square === check) label.push(t("check"));
       if (pair >= 0) label.push("SHIFT " + (pair === 0 ? "A" : "B"));
-      if (cell.textContent !== next) cell.textContent = next;
+      if (cell.textContent !== next) {
+        // Keep the glyph for text consumers while the label names the square and piece.
+        cell.innerHTML = piece ? `<span hidden aria-hidden="true">${next}</span>${pieceIcon(piece.type, piece.color)}` : "";
+      }
       cell.setAttribute("aria-label", label.join(", "));
       cell.setAttribute("aria-selected", String(square === selected));
       cell.setAttribute("aria-disabled", String(!playable || (!highlighted && piece?.color !== activeSide)));
       cell.toggleAttribute("data-target", highlighted);
+      cell.toggleAttribute("data-occupied", Boolean(piece));
       cell.toggleAttribute("data-last", lastMove?.from === square || lastMove?.to === square);
       cell.toggleAttribute("data-check", square === check);
       cell.dataset.shift = pair === 0 ? "A" : pair === 1 ? "B" : "";

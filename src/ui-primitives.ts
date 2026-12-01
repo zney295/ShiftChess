@@ -1,9 +1,3 @@
-/**
- * Cohesive accessible UI primitives for ShiftChess's vanilla TypeScript + Vite stack.
- * Interaction & keyboard semantics follow WAI-ARIA APG, Radix UI (MIT),
- * and React Aria Components (Apache 2.0) patterns without adding a framework runtime.
- */
-
 export function bindRovingTablist<T extends HTMLElement>(
   tabs: T[],
   onSelect: (tab: T) => void,
@@ -40,42 +34,64 @@ export function bindRovingTablist<T extends HTMLElement>(
   return { activate };
 }
 
-export function bindDialogAccessibility(
-  dialog: HTMLDialogElement,
-  { dismissOnBackdrop = true }: { dismissOnBackdrop?: boolean } = {},
-) {
-  let invoker: HTMLElement | null = null;
+export class DialogStack {
+  private stack: HTMLDialogElement[] = [];
+  private readonly invokers = new Map<HTMLDialogElement, HTMLElement>();
 
-  const rememberInvoker = () => {
-    const active = document.activeElement;
-    if (active instanceof HTMLElement && !dialog.contains(active)) {
-      invoker = active;
+  get top() {
+    for (let i = this.stack.length - 1; i >= 0; i--) {
+      if (this.stack[i].open) return this.stack[i];
     }
-  };
+  }
 
-  const originalShowModal = dialog.showModal.bind(dialog);
-  dialog.showModal = () => {
-    rememberInvoker();
-    originalShowModal();
-  };
+  get entrance() {
+    const first = this.stack.find((dialog) => dialog.open);
+    return first && this.invokers.get(first);
+  }
 
-  dialog.addEventListener("close", () => {
-    if (invoker && invoker.isConnected && !invoker.closest("[hidden]")) {
-      invoker.focus({ preventScroll: true });
-    }
-    invoker = null;
-  });
-
-  if (dismissOnBackdrop) {
-    dialog.addEventListener("pointerdown", (event) => {
-      if (event.target !== dialog) return;
-      const rect = dialog.getBoundingClientRect();
-      const outside =
-        event.clientX < rect.left ||
-        event.clientX > rect.right ||
-        event.clientY < rect.top ||
-        event.clientY > rect.bottom;
-      if (outside) dialog.close();
+  add(dialog: HTMLDialogElement, dismissOnBackdrop: boolean) {
+    dialog.addEventListener("close", () => {
+      if (dialog.open) return;
+      const invoker = this.invokers.get(dialog);
+      this.invokers.delete(dialog);
+      this.refresh();
+      const top = this.top;
+      if (invoker?.getClientRects().length && (!top || top.contains(invoker))) {
+        invoker.focus({ preventScroll: true });
+      }
     });
+    if (!dismissOnBackdrop) return;
+    dialog.addEventListener("click", (event) => {
+      if (event.target !== dialog || dialog !== this.top) return;
+      const { left, right, top, bottom } = dialog.getBoundingClientRect();
+      if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) {
+        dialog.close();
+      }
+    });
+  }
+
+  open(dialog: HTMLDialogElement, invoker = document.activeElement) {
+    if (dialog.open) return;
+    this.refresh();
+    if (invoker instanceof HTMLElement) {
+      this.invokers.set(dialog, invoker);
+    }
+    dialog.showModal();
+    this.stack.push(dialog);
+    this.refresh();
+  }
+
+  closeAll() {
+    this.invokers.clear();
+    while (this.top) this.top.close();
+    this.refresh();
+  }
+
+  private refresh() {
+    const top = this.top;
+    for (const dialog of this.stack) {
+      dialog.toggleAttribute("data-covered", dialog.open && dialog !== top);
+    }
+    this.stack = this.stack.filter((dialog) => dialog.open);
   }
 }

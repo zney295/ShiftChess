@@ -1,9 +1,8 @@
 import type { Locale } from "./copy";
-import { SHIFT_PAGES, STORY_CHAPTERS, TRAILER_SCENES, type ShiftPage } from "./story-data";
+import { icons } from "./icons";
+import { SHIFT_PAGES, STORY_CHAPTERS, TRAILER_SCENES, TRAILER_STARTS, type ShiftPage } from "./story-data";
 
 export type CodexPageId = ShiftPage["id"] | "story";
-
-const TRAILER_STARTS = [0, 3.6, 7.0, 10.8, 14.2, 17.8] as const;
 
 function esc(text: string): string {
   return text
@@ -18,16 +17,16 @@ export function renderShiftCodexShell(): string {
     <div class="codex-shell">
       <header class="codex-header">
         <div class="codex-header-left">
-          <button id="codex-back" class="mode-back-button" type="button">
+          <button id="codex-back" class="back-button" type="button">
             <span class="back-arrow" aria-hidden="true">←</span>
-            <span data-copy="back"></span>
+            <span id="codex-back-label" data-copy="back"></span>
           </button>
           <div>
             <h1 id="codex-title" data-copy="codexTitle"></h1>
             <p class="codex-subtitle muted" data-copy="codexSubtitle"></p>
           </div>
         </div>
-        <div class="codex-header-actions">
+        <div id="codex-header-actions" class="codex-header-actions">
           <button id="codex-open-story" class="secondary-button" type="button" data-copy="codexReadStory"></button>
           <button id="codex-play-now" class="primary" type="button" data-copy="start"></button>
         </div>
@@ -56,12 +55,15 @@ export function syncCodexTabLabels(container: HTMLElement, lang: Locale, active:
   };
   for (const tab of container.querySelectorAll<HTMLButtonElement>("[data-codex-tab]")) {
     const id = tab.dataset.codexTab as CodexPageId;
+    tab.id = `codex-tab-${id}`;
     tab.textContent = labels[id];
     tab.setAttribute("aria-selected", String(id === active));
+    tab.setAttribute("aria-controls", "codex-body");
+    tab.tabIndex = id === active ? 0 : -1;
   }
 }
 
-export function renderShiftCodexPage(pageId: CodexPageId, lang: Locale): string {
+export function renderShiftCodexPage(pageId: CodexPageId, lang: Locale, allowLaunch: boolean): string {
   if (pageId === "story") {
     const readFullLabel = lang === "vi" ? "Đọc từng chương toàn màn hình" : "Open full story reader";
     const playLabel = lang === "vi" ? "Chọn chế độ chơi →" : "Choose game mode →";
@@ -81,8 +83,8 @@ export function renderShiftCodexPage(pageId: CodexPageId, lang: Locale): string 
             <cite>— Aurel Maren</cite>
           </blockquote>
           <div class="codex-card-actions">
-            <button type="button" class="primary" data-codex-launch="${esc(ch.launchEffect)}">${esc(ch.launchCta[lang])} →</button>
             <button type="button" class="secondary-button" data-codex-chapter-read="${idx}">${esc(lang === "vi" ? "Xem chương này" : "Read chapter")}</button>
+            ${allowLaunch ? `<button type="button" class="primary" data-codex-launch="${esc(ch.launchEffect)}">${esc(ch.launchCta[lang])} →</button>` : ""}
           </div>
         </div>
       </article>
@@ -91,13 +93,11 @@ export function renderShiftCodexPage(pageId: CodexPageId, lang: Locale): string 
     return `
       <div class="codex-story-intro">
         <div>
-          <span class="codex-pill">${esc(lang === "vi" ? "Biên niên sử Valcourt" : "Valcourt Chronicle")}</span>
-          <h2>${esc(lang === "vi" ? "Hành trình từ xưởng mộc đến bàn cờ SHIFT" : "From the Valcourt Workshop to the SHIFT Board")}</h2>
-          <p class="muted">${esc(lang === "vi" ? "Khám phá trọn vẹn 4 chương cốt truyện với tranh minh họa thực tế, rồi bước thẳng vào ván cờ với luật tương ứng." : "Follow all 4 illustrated chapters, then step directly onto the board with each chapter's SHIFT rule.")}</p>
+          <h2>${esc(lang === "vi" ? "Biên niên sử Valcourt" : "The Valcourt Chronicle")}</h2>
         </div>
         <div class="codex-story-intro-actions">
           <button type="button" class="secondary-button" data-codex-chapter-read="0">${esc(readFullLabel)}</button>
-          <button type="button" class="primary" data-codex-goto-mode="true">${esc(playLabel)}</button>
+          ${allowLaunch ? `<button type="button" class="primary" data-codex-goto-mode="true">${esc(playLabel)}</button>` : ""}
         </div>
       </div>
       <div class="codex-story-grid">${chaptersHtml}</div>
@@ -105,32 +105,31 @@ export function renderShiftCodexPage(pageId: CodexPageId, lang: Locale): string 
   }
 
   const page = SHIFT_PAGES.find((p) => p.id === pageId) ?? SHIFT_PAGES[0];
-  const rulesHtml = page.rules[lang].map((rule, i) => `
-    <li>
-      <span class="codex-rule-num">0${i + 1}</span>
-      <span>${esc(rule)}</span>
-    </li>
-  `).join("");
+  const ruleIcons = page.id === "slide"
+    ? [icons.slideArrow, icons.shiftGrid, icons.shield]
+    : page.id === "clash"
+      ? [icons.clashBurst, icons.history, icons.shield]
+      : [icons.swapArrows, icons.shiftGrid, icons.shield];
+  const rulesHtml = page.rules[lang].map((rule, i) =>
+    `<li><span class="rule-icon">${ruleIcons[i % ruleIcons.length]}</span><span>${esc(rule)}</span></li>`,
+  ).join("");
 
   const videoBlock = page.video
     ? `
       <section class="codex-trailer-block">
         <div class="codex-trailer-head">
-          <div>
-            <span class="codex-pill">${esc(lang === "vi" ? "Video giới thiệu chính thức · HD" : "Official Intro Trailer · HD")}</span>
-            <h2>${esc(lang === "vi" ? "Xem toàn cảnh ShiftChess trong 21 giây" : "Watch ShiftChess in 21 Seconds")}</h2>
-          </div>
-          <span class="muted">${esc(lang === "vi" ? "Có nhạc nền & hiệu ứng bàn gỗ" : "With acoustic soundtrack & wood foley")}</span>
+          <h2>${esc(lang === "vi" ? "Video giới thiệu" : "Introduction trailer")}</h2>
         </div>
         <div class="codex-video-frame">
           <video id="codex-trailer-video" controls playsinline preload="metadata" poster="${esc(page.poster ?? page.image)}">
             <source src="${esc(page.video)}" type="video/webm">
+            <track kind="subtitles" srclang="vi" label="Tiếng Việt" src="./media/shiftchess-intro-vi.vtt"${lang === "vi" ? " default" : ""}>
           </video>
         </div>
         <div class="codex-scene-strip" aria-label="${esc(lang === "vi" ? "Các phân cảnh video" : "Trailer scenes")}">
           ${TRAILER_SCENES.map((scene, idx) => `
-            <button type="button" class="codex-scene-thumb" data-trailer-seek="${TRAILER_STARTS[idx] ?? idx * 3.5}">
-              <img src="${esc(scene.image)}" alt="${esc(scene.headline[lang])}" loading="lazy">
+            <button type="button" class="codex-scene-thumb" data-trailer-seek="${TRAILER_STARTS[idx]}"${idx === 0 ? ' aria-current="true"' : ""}>
+              <img src="${esc(scene.image)}" alt="" loading="lazy">
               <span><strong>${esc(scene.tag[lang])}</strong><em>${esc(scene.headline[lang])}</em></span>
             </button>
           `).join("")}
@@ -154,16 +153,14 @@ export function renderShiftCodexPage(pageId: CodexPageId, lang: Locale): string 
 
   return `
     ${videoBlock}
-    <section class="codex-feature-grid">
+    <section class="codex-feature-grid" data-codex-effect="${esc(page.id)}">
       <div class="codex-media-col">
         <figure class="codex-hero-figure">
           <img src="${esc(page.image)}" alt="${esc(page.title[lang])}">
-          <span class="codex-figure-badge">${esc(page.badge[lang])}</span>
         </figure>
         ${secondaryMedia}
       </div>
       <div class="codex-info-col">
-        <span class="codex-pill">${esc(page.badge[lang])}</span>
         <h2>${esc(page.title[lang])}</h2>
         <p class="codex-lead">${esc(page.subtitle[lang])}</p>
         <p class="codex-summary">${esc(page.summary[lang])}</p>
@@ -172,11 +169,11 @@ export function renderShiftCodexPage(pageId: CodexPageId, lang: Locale): string 
           <strong>${esc(page.exampleTitle[lang])}</strong>
           <p>${esc(page.exampleBody[lang])}</p>
         </div>
-        <div class="codex-cta-row">
+        ${allowLaunch ? `<div class="codex-cta-row">
           <button type="button" class="primary" data-codex-launch="${esc(page.launchEffect)}">${esc(page.cta[lang])} →</button>
           ${extraDoubleButton}
           <button type="button" class="ghost-button" data-codex-goto-mode="true">${esc(lang === "vi" ? "Chọn chế độ 2P / Online" : "Pick 2P / Online mode")}</button>
-        </div>
+        </div>` : ""}
       </div>
     </section>
   `;
